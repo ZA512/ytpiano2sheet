@@ -85,7 +85,7 @@ No. It reads the bars, not the sound. For a recording without bars you need an a
 ## How it works
 
 1. Downloads the video (yt-dlp) or opens a local file.
-2. Takes the median of 60 frames spread over the video: everything that moves (bars, hands, particles) disappears and the bare keyboard is left. Black keys are found high on the keys, the white-key grid from the lines between white keys, and the note names from the groups of two and three black keys.
+2. Takes the median of 60 frames spread over the video to isolate the keyboard. It fits the spacing from the black keys and any visible white-key separators, then compares the seven possible positions of the black-key pattern across the keyboard. The fit allows for missing or stray detections and clipped edges.
 3. Measures how fast the bars fall (or rise) by timing the same pattern from one row of pixels to the next.
 4. Builds a piano roll: every row above the keyboard sees each bar at a different moment; shifted back by the travel time, all rows agree on the bars and disagree on everything else (sparks, particles, glow, logos), so their median keeps just the bars. Frames where much of the screen lights up at once (title cards, fades, end screens) are left out, and pop-ups wider than any chord of bars are cut from the roll.
 5. Each bright run in the roll goes to the key whose centre is nearest; runs too wide for one bar are split over the keys whose bars fit them best. The key centres are first fitted to where the bars actually fall (a scale and a shift), since some videos draw the bars to a slightly different scale than the keyboard picture under them.
@@ -121,7 +121,10 @@ Run in a terminal without options and it asks which outputs you want, what keybo
 | `--check` | only check prerequisites for `--formats` |
 | `--meter` | meter for the sheet: `3` or `4` (quarters per bar), or `6/8`, `9/8`, `12/8` (default: guessed between 3/4 and 4/4) |
 | `--key` | key for the sheet, e.g. `D`, or `d` for D minor (default: guessed) |
-| `--lowest` | lowest key shown in the video (e.g. `C2`) when its keyboard is cut off at an unusual key |
+| `--lowest` | pitch of the lowest white key being calibrated, e.g. `C2` |
+| `--anchor` | pitch and horizontal centre of a visible key, e.g. `C4@622` for middle C at x=622 in the original image |
+| `--calibrate-only` | save an annotated keyboard image from a video or local screenshot before fitting centres to the bars |
+| `--strict-calibration` | stop when more than one octave placement fits and no pitch reference was supplied |
 | `--start`, `--end` | only read the video between these times in seconds (title cards and end screens are usually skipped on their own) |
 | `--threshold` | brightness a bar must reach, when some bars are drawn darker than the measured threshold and get missed |
 
@@ -134,6 +137,14 @@ uv run ytpiano2sheet.py my-recording.mp4 -f mid --check
 uv run ytpiano2sheet.py https://youtu.be/p29JUpsOSTE -f pdf --meter 12/8
 ```
 
+To check a cropped keyboard, run calibration on the video or a screenshot. If a key has an octave label such as `C4`, measure its horizontal centre in pixels from the left edge of the source and pass it as an anchor. Use the same anchor for the conversion if the screenshot has the video's original size and framing.
+
+```
+uv run ytpiano2sheet.py screenshot.png --calibrate-only --anchor C4@622
+uv run ytpiano2sheet.py my-recording.mp4 --calibrate-only
+uv run ytpiano2sheet.py my-recording.mp4 -f mid,review -k 61 --anchor C4@1087
+```
+
 ## Outputs
 
 Files are named after the video title, in `out/<title>/`:
@@ -141,7 +152,7 @@ Files are named after the video title, in `out/<title>/`:
 - `.mid`: the notes as played (key-press lengths, velocity 80, no pedal).
 - `.musicxml`, `.mscz`, `.pdf`: two-staff piano score with key signature, meter, tempo and bar lines.
 - `.wav`, `.m4a`: the notes rendered with the soundfont. The bars show key presses, not the sustain pedal, so for listening each note rings until the next note in the same hand (at most 2 s).
-- `review/`: images of the bar roll with every detected note boxed and labelled, 8 seconds each, for checking by eye.
+- `review/`: images of the bar roll with every detected note boxed and labelled, 8 seconds each, plus keyboard images before and after the key centres are fitted to the bars. With `--calibrate-only`, the before image is saved directly in the song folder.
 
 With a smaller keyboard (`-k 61`) the files are named `<title> (61 keys).*`.
 
@@ -155,7 +166,7 @@ With `-k 61` (or any size or range), notes outside your keyboard move up or down
 uv run test_ytpiano2sheet.py
 ```
 
-Draws a synthetic falling-bars video with known notes (stepwise melody, chords, neighbouring bars pressed together, repeated, very short and 2-frame notes, both ends of the keyboard, bar lines, a flash, a static logo and particles), reads it back and checks every note, plus the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
+Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. It also draws a synthetic falling-bars video with known notes and checks every note, the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
 
 ## Accuracy and limits
 
@@ -166,7 +177,7 @@ Tested on two hand-checked videos: "Je te laisserai des mots" (30 fps, gradient 
 - Pedal and dynamics are not in the bars, so the MIDI has fixed velocity and no pedal.
 - A very short note played on a key right next to a longer held one, entirely inside it, is taken for that bar's glow and dropped (think trills on a held note).
 - The sheet's beat and bar lines are guessed from the notes; rubato can produce an odd bar now and then (the log lists them). `--meter` and `--key` fix wrong guesses. Compound meters (6/8, 9/8, 12/8) are never guessed: pass `--meter`. Hands are split at middle C.
-- The lowest key is assumed for standard keyboard sizes (88, 76, 61, 49, 37 keys), and for a piano cut off by the frame edges when only one octave position fits inside A0-C8. Otherwise it guesses from middle C and warns; pass `--lowest` if needed.
+- The black-key pattern repeats every octave. The tool uses common keyboard layouts and the A0–C8 range to place the keyboard. For other crops it guesses the octave from middle C and warns. Use `--lowest` or `--anchor` to confirm the octave, and `--strict-calibration` in batch jobs that require a confirmed placement. When several note classes fit the visible pattern, conversion stops and asks for a pitch reference.
 
 ## Personal use and legal notes
 

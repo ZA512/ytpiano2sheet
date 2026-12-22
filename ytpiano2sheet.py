@@ -12,9 +12,11 @@ import cv2, mido, numpy as np
 
 NAMES = 'C C# D D# E F F# G G# A A# B'.split()
 BLACK = {1, 3, 6, 8, 10}
+WHITE_STEPS = np.array([0, 2, 4, 5, 7, 9, 11])
+BLACK_BOUNDARIES = (1, 2, 4, 5, 6)  # white-key boundaries counted from C
 name = lambda p: NAMES[p % 12] + str(p // 12 - 1)
 # Lowest white key for common keyboard sizes, by number of white keys shown
-LOWEST = {52: 21, 45: 28, 36: 36, 29: 36, 22: 48}
+LOWEST = {52: 21, 45: 28, 36: 36, 29: 36, 22: 48, 15: 48}
 # Common keyboard sizes, lowest and highest key (scientific pitch: middle C is C4)
 KEYBOARDS = {'88': ('A0', 'C8'), '76': ('E1', 'G7'), '73': ('E1', 'E7'), '61': ('C2', 'C7'),
              '49': ('C2', 'C6'), '37': ('C3', 'C6'), '32': ('F3', 'C6'), '25': ('C3', 'C5')}
@@ -61,7 +63,82 @@ def runs(mask):
     return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)))
 
 
-def keyboard(still, lowest=None):
+def key_grid(xb, seps, black_width, lit):
+    """Fit a white-key lattice and score all seven black-key patterns against it."""
+    w = len(lit)
+    if len(xb) < 3 or not lit.any():
+        raise ValueError('too few visible keys to fit the keyboard')
+
+    # Scan widths consistent with the runs. Uniform steps in the number of white
+    # keys keep the maximum drift across the image roughly constant.
+    counts = np.arange(max(2, 0.30 * w / black_width), 0.85 * w / black_width, 0.08)
+    if not len(counts):
+        raise ValueError('could not estimate white-key width')
+    widths = w / counts
+    black_signal = np.exp(2j * np.pi * xb / widths[:, None]).mean(1)
+    signals = [black_signal]
+    if len(seps) >= 3:
+        white_signal = np.exp(2j * np.pi * seps / widths[:, None]).mean(1)
+        signals.extend((white_signal, black_signal + white_signal))
+    coherence = np.maximum.reduce([np.abs(signal) / (2 if i == 2 else 1)
+                                   for i, signal in enumerate(signals)])
+    peaks = np.flatnonzero((coherence >= np.r_[-1, coherence[:-1]]) &
+                           (coherence >= np.r_[coherence[1:], -1]))
+    peaks = sorted(peaks, key=lambda i: coherence[i], reverse=True)[:24]
+    black_pattern = np.isin((np.arange(7)[None, :] - np.arange(7)[:, None]) % 7,
+                            BLACK_BOUNDARIES)
+    candidates = []
+    for i in peaks:
+        ww = widths[i]
+        for signal in signals:
+            phase = np.angle(signal[i]) * ww / (2 * np.pi)
+            cells = []
+            for k in range(int(np.ceil(-phase / ww - 0.30)), int(np.floor((w - phase) / ww + 0.30))):
+                start = max(0, int(phase + (k + 0.15) * ww))
+                stop = min(w, int(phase + (k + 0.85) * ww))
+                if lit[start:stop].any():
+                    cells.append(k)
+            if len(cells) < 3:
+                continue
+            first, last = cells[0], cells[-1]
+            obs = (xb - phase) / ww
+            obs = obs[(obs > first + 0.4) & (obs < last + 0.6)]
+            indices = np.rint(obs).astype(int)
+            internal = (indices > first) & (indices <= last)
+            residual = np.full(last - first, np.inf)
+            np.minimum.at(residual, indices[internal] - first - 1,
+                          np.abs(obs[internal] - indices[internal]))
+            expected = black_pattern[:, np.arange(1, last - first + 1) % 7]
+            matches = expected & (residual <= 0.38)
+            matched = matches.sum(1)
+            # One observation per expected black key. Ignore missing keys at the
+            # outer boundaries, where a key can be clipped or outside the image.
+            error = np.minimum(residual / 0.38, 1) ** 2
+            scores = (len(obs) - matched) + 0.85 * (expected.sum(1) - matched) + 0.35 * (matches @ error)
+            white = (seps - phase) / ww
+            scores -= 0.45 * np.maximum(0, 1 - ((white - np.rint(white)) / 0.25) ** 2).sum()
+            scores[(matched < 3) | (matched < 0.6 * len(obs)) | (matched < 0.6 * expected.sum(1))] = np.inf
+            if np.isfinite(scores).any():
+                complete = (matched == len(obs)) & (matched == expected.sum(1))
+                candidates.append((scores, ww, phase, first, last, complete))
+    if not candidates:
+        raise ValueError('could not align the visible keys to a piano keyboard')
+
+    candidates.sort(key=lambda result: result[0].min())
+    scores, ww, phase, first, last, complete = candidates[0]
+    for other, width, offset, left, _, _ in candidates[1:]:
+        if other.min() > scores.min() + 0.75:
+            break
+        if abs(width - ww) * (last - first) > 0.55 or abs(offset + left * width - phase - first * ww) > 0.55 * ww:
+            raise ValueError('ambiguous keyboard spacing; use a wider view of the keyboard')
+    # A disputed position can count as both a missed key and a stray run.
+    # Allow for that when the best pattern already has unexplained detections.
+    margin = 1.0 if complete[scores.argmin()] else 2.0
+    plausible = np.flatnonzero(scores <= scores.min() + margin)
+    return plausible, ww, phase, range(first, last + 1)
+
+
+def keyboard(still, lowest=None, *, anchor=None, strict=False):
     """Keys from the still (median) frame: list of (midi, center x, is_black), and the keyboard top row."""
     h, w = still.shape
     m = still.mean(1); th = max(15, 0.25 * np.percentile(m, 95))  # not m.max(): a glow line on the keys outshines them
@@ -70,71 +147,92 @@ def keyboard(still, lowest=None):
     t = b
     while t > 0 and m[t - 1] >= th: t -= 1                  # up to the top of the bright band
     def black_keys(row):
-        """Dark runs of a row profile that could be black keys: the dark cut-off, their centres, how many are credible."""
+        """Find black-key runs. The periodicity score only ranks fallback rows."""
         # Dark or lit against the brightest key nearby, not the whole row: a glow spot, a vignette or lighting that follows the hands can leave the ends of the keyboard far dimmer than the middle. The floor keeps the background beside a short keyboard dark.
         r = w // 24; near = np.lib.stride_tricks.sliding_window_view(np.pad(row, r, mode='edge'), 2 * r + 1).max(1)
         half = np.maximum(near / 2, 0.15 * np.percentile(row, 90))
         dr = [(s, e) for s, e in runs(row < half) if s > 0 and e < w]
         typ = np.median([e - s for s, e in dr]) if dr else 0
         xb = np.array([(s + e) / 2 for s, e in dr if 0.5 * typ < e - s < 2 * typ])
-        if len(xb) < 5: return half, xb, 0
+        if len(xb) < 5: return half, xb, typ, 0
         # Credible: as wide as black keys (0.5-0.65 of a white key; gaps between white keys and printed note names are thinner), in groups of two and three (about 2 gaps in 5 are wide), and with the fifth neighbour an octave away, as on any keyboard (too few keys to tell: count them all)
         g = np.diff(xb); d = xb[5:] - xb[:-5] if len(xb) >= 10 else None
         ww = (np.median(d) if d is not None else 5 * g.mean()) / 7
-        if typ < 0.4 * ww or not 0.25 < (g > 1.25 * np.percentile(g, 20)).mean() < 0.55: return half, xb, 0
-        return half, xb, int((np.abs(d / np.median(d) - 1) < 0.06).sum()) if d is not None else len(xb)
+        if typ < 0.4 * ww or not 0.25 < (g > 1.25 * np.percentile(g, 20)).mean() < 0.55: return half, xb, typ, 0
+        score = int((np.abs(d / np.median(d) - 1) < 0.06).sum()) if d is not None else len(xb)
+        return half, xb, typ, score
 
     # Black keys: dark runs on a row high on the keys, where hands and smoke rarely reach
-    row = np.median(still[t + (b - t) * 20 // 100:t + (b - t) * 30 // 100].astype(int), 0)
-    half, xb, score = black_keys(row); seps = None
+    sample_top = t + (b - t) * 20 // 100
+    sample_bottom = max(sample_top + 1, t + (b - t) * 30 // 100)
+    row = np.median(still[sample_top:sample_bottom], 0)
+    half, xb, typ, score = black_keys(row)
     rowat = lambda y: np.median(still[max(0, y - h // 160):y + h // 160 + 1].astype(int), 0)  # taller than printed text
-    best = max(range(h // 5, h - 1, 2), key=lambda y: (black_keys(rowat(y))[2], -y)) if not score else None
-    if best is not None and black_keys(rowat(best))[2]:
+    best = max(range(h // 5, h - 1, 2), key=lambda y: (black_keys(rowat(y))[3], -y)) if not score else None
+    if best is not None and black_keys(rowat(best))[3]:
         # The lowest bright band is not the keyboard (credits under it, a grey background or a camera shot of a real piano merged with it): take the row whose black keys are most credible, the topmost if several are (bars land on a keyboard strip, not on the filmed piano under it), and the keys around it
-        row = rowat(best); half, xb, _ = black_keys(row); white = row >= half; ref = row[white].mean()
+        row = rowat(best); half, xb, typ, _ = black_keys(row); white = row >= half; ref = row[white].mean()
         t = b = best
         while t > 0 and still[t - 1, white].mean() > 0.5 * ref: t -= 1
         while b < h - 1 and still[b + 1, white].mean() > 0.5 * ref: b += 1
-        seps = xb  # what is below the black keys may belong to something else: phase from the black keys
-    gaps = np.diff(xb)
-    octave = np.median(xb[5:] - xb[:-5])                      # 5 black keys to the octave, 7 white keys
-    ww = octave / 7
-    # White keys are a uniform grid. Its phase comes from the thin lines between whites, low on the keys
-    low = np.median(still[t + (b - t) * 75 // 100:t + (b - t) * 92 // 100].astype(int), 0)
-    seps = seps if seps is not None else [(s + e) / 2 for s, e in runs(low < (low.min() + low.max()) / 2) if e - s < 0.3 * ww]
-    if len(seps) < 7:  # no visible lines: assume black keys straddle the boundaries
-        seps = xb
-    phase = np.angle(np.exp(2j * np.pi * np.array(seps) / ww).mean()) / (2 * np.pi) * ww
-    # Group of two black keys (C#, D#): wide gap (3 semitones) before and after, narrow (2) between. C# sits on or near the C|D boundary, on real pianos and on evenly spaced visualizers alike
-    wide = np.r_[True, gaps > 2.5 / 12 * octave, True]
-    i2 = next(i for i in range(1, len(xb) - 2) if wide[i] and not wide[i + 1] and wide[i + 2])
-    k_cd = round((xb[i2] - phase) / ww)                       # boundary index of C|D, so the C cell is k_cd - 1
-    steps = [0, 2, 4, 5, 7, 9, 11]
-    pc_of = lambda k: steps[(k - (k_cd - 1)) % 7] + 12 * ((k - (k_cd - 1)) // 7)  # semitones above that C
-    # Cells inside the frame and lit on the black-key row (outside the keyboard is dark)
-    lit = row > half
-    cells = [k for k in range(int(np.floor(-phase / ww)) - 1, int(np.ceil((w - phase) / ww)) + 1)
-             if phase + k * ww >= -0.3 * ww and phase + (k + 1) * ww <= w + 0.3 * ww
-             and lit[int(np.clip(phase + (k + 0.15) * ww, 0, w - 1)):int(np.clip(phase + (k + 0.85) * ww, 1, w))].any()]
-    cells = list(range(min(cells), max(cells) + 1))
+        low = None  # below the black keys may be a separate camera shot
+    elif b - t >= 10:
+        low = np.median(still[t + (b - t) * 75 // 100:t + (b - t) * 92 // 100], 0)
+    else:
+        raise ValueError('could not find a bright keyboard band')
+    seps = np.array([] if low is None else [
+        (s + e) / 2 for s, e in runs(low < (low.min() + low.max()) / 2)
+        if s > 0 and e < w and e - s < 0.60 * typ
+    ])
+    plausible, ww, phase, cells = key_grid(xb, seps, typ, row > half)
+    layouts = []
+    for c_offset in plausible:
+        k_c = cells[0] + c_offset
+        keys = []
+        for k in cells:
+            octaves, step = divmod(k - k_c, 7)
+            p = int(WHITE_STEPS[step]) + 12 * octaves
+            keys.append((p, phase + (k + 0.5) * ww, False))
+            if (p + 1) % 12 in BLACK and k < cells[-1]:
+                boundary = phase + (k + 1) * ww
+                near = xb[np.abs(xb - boundary) <= 0.38 * ww]
+                x = min(near, key=lambda pos: abs(pos - boundary), default=boundary)
+                keys.append((p + 1, x, True))
+        base = None if lowest is None else lowest - keys[0][0]
+        if anchor is not None:
+            note, x = anchor
+            offsets = [note - p for p, pos, _ in keys if p % 12 == note % 12 and abs(x - pos) <= 0.30 * ww]
+            if len(offsets) != 1 or (base is not None and base != offsets[0]):
+                continue
+            base = offsets[0]
+        if base is None or base % 12 == 0:
+            layouts.append((c_offset, keys, base))
+    if not layouts:
+        raise ValueError('manual calibration does not match the visible keys; verify --lowest or --anchor')
+    if len(layouts) != 1:
+        raise ValueError('ambiguous black-key pattern; specify --lowest NOTE or --anchor NOTE@X')
+    pattern, keys, base = layouts[0]
+    if base is not None:
+        lowest = base + keys[0][0]
     if lowest is None:
-        span = pc_of(cells[-1]) - pc_of(cells[0])
-        fits = [p for p in range(21, 109 - span) if p % 12 == pc_of(cells[0]) % 12]  # placements inside A0-C8
-        if len(cells) in LOWEST and pc_of(cells[0]) % 12 == LOWEST[len(cells)] % 12: lowest = LOWEST[len(cells)]
-        elif len(fits) == 1: lowest = fits[0]  # a piano cut by the frame edges: only one octave fits
-        else:  # ponytail: assume the C nearest the middle is middle C; --lowest when the keyboard is cut oddly
-            mid = (cells[0] + cells[-1]) / 2; k_c = k_cd - 1 + 7 * round((mid - (k_cd - 1)) / 7)
-            lowest = 60 + pc_of(cells[0]) - pc_of(k_c)
-            log(f'warning: {len(cells)} white keys is not a standard keyboard, guessed lowest key {name(lowest)}; set --lowest if wrong')
-    base = lowest - pc_of(cells[0])
-    assert base % 12 == 0, f'--lowest {name(lowest)} does not fit the keyboard pattern (lowest key is a {NAMES[pc_of(cells[0]) % 12]})'
-    keys = []
-    for k in cells:
-        p = base + pc_of(k); keys.append((p, phase + (k + 0.5) * ww, False))
-        if (p + 1) % 12 in BLACK and k + 1 in cells:            # black key on the boundary after this white
-            near = xb[np.abs(xb - (phase + (k + 1) * ww)) < 0.4 * ww]
-            keys.append((p + 1, near[0] if len(near) else phase + (k + 1) * ww, True))
-    return keys, t
+        first = keys[0][0]
+        span = keys[-1][0] - first
+        fits = [p for p in range(21, 109 - span) if p % 12 == first % 12]
+        standard = LOWEST.get(len(cells))
+        if len(fits) == 1:
+            lowest = fits[0]
+        elif strict:
+            raise ValueError('keyboard octave is uncertain; pass --lowest NOTE or --anchor NOTE@X')
+        elif standard in fits:
+            lowest = standard
+        else:
+            mid = (cells[0] + cells[-1]) / 2
+            lowest = 60 + first - 12 * round((mid - cells[0] - pattern) / 7)
+            log(f'warning: keyboard octave is uncertain, guessed lowest key {name(lowest)}; verify with --lowest or --anchor')
+    base = lowest - keys[0][0]
+    if not 0 <= lowest <= base + keys[-1][0] <= 127:
+        raise ValueError('calibrated keyboard falls outside MIDI notes 0–127')
+    return [(base + p, x, black) for p, x, black in keys], t
 
 
 def bar_rows(still, top):
@@ -362,6 +460,24 @@ def key_range(spec):
     return lo, hi
 
 
+def calibration_note(text):
+    p = note_number(text)
+    if not 0 <= p <= 127:
+        raise ValueError('expected a note in MIDI range 0–127')
+    return p
+
+
+def keyboard_anchor(text):
+    try:
+        note, x = text.rsplit('@', 1)
+        p, x = calibration_note(note), float(x)
+        if np.isfinite(x) and x >= 0:
+            return p, x
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError('use NOTE@X, e.g. C4@622, with X in source-image pixels from the left')
+
+
 def fold(notes, lo, hi):
     """Move notes outside lo..hi by whole octaves until they fit (same note name, so the harmony stays); a note landing on the same key while it is already down merges into it."""
     moved = [[s, e, p + 12 * max(0, -((p - lo) // 12)) - 12 * max(0, -((hi - p) // 12))] for s, e, p in notes]
@@ -463,6 +579,27 @@ def review(roll, notes, keys, fps, t0, folder, seconds=8):
         cv2.imwrite(os.path.join(folder, f'{k:03d}.png'), img)
 
 
+def keyboard_review(img, keys, top, path):
+    """Mark key centres at the keyboard top, with black and white names on separate rows."""
+    img = img.copy()
+    ww = np.median(np.diff([x for _, x, black in keys if not black]))
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = float(np.clip(ww / 52, 0.30, 0.65))
+    for p, centre, black in keys:
+        x = int(np.clip(round(centre), 0, img.shape[1] - 1))
+        y = int(np.clip(top + (0.65 if black else 1.4) * ww + 10, 10, img.shape[0] - 4))
+        color = (0, 170, 255) if black else (115, 245, 120)
+        cv2.line(img, (x, top), (x, y - 10), (15, 15, 15), 3, cv2.LINE_AA)
+        cv2.line(img, (x, top), (x, y - 10), color, 1, cv2.LINE_AA)
+        label = name(p)
+        width = cv2.getTextSize(label, font, scale, 1)[0][0]
+        origin = (int(np.clip(x - width // 2, 0, max(0, img.shape[1] - width - 1))), y)
+        cv2.putText(img, label, origin, font, scale, (15, 15, 15), 3, cv2.LINE_AA)
+        cv2.putText(img, label, origin, font, scale, color, 1, cv2.LINE_AA)
+    if not cv2.imwrite(path, img):
+        raise OSError(f'could not write keyboard diagnostic: {path}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('src', nargs='?', help='YouTube (or any yt-dlp) link, or a video file')
@@ -471,7 +608,10 @@ def main():
     ap.add_argument('-o', '--out', default='out', help='output folder (default: out)')
     ap.add_argument('--install', action='store_true', help='install missing prerequisites without asking')
     ap.add_argument('--check', action='store_true', help='only check the prerequisites for --formats, then exit')
-    ap.add_argument('--lowest', help='lowest key shown in the video, e.g. A0 or C2, if its keyboard is not a standard size')
+    ap.add_argument('--lowest', type=calibration_note, help='lowest white key calibrated in the image, e.g. A0 or C2')
+    ap.add_argument('--anchor', type=keyboard_anchor, help='labelled key centre as NOTE@X, e.g. C4@622 (source pixels from the left)')
+    ap.add_argument('--calibrate-only', action='store_true', help='diagnose the keyboard from a video or image without reading the bars')
+    ap.add_argument('--strict-calibration', action='store_true', help='require a note reference if the keyboard could fit at several octaves')
     ap.add_argument('--meter', help='meter for the sheet: 3 or 4 (quarters per bar), or 6/8, 9/8, 12/8 (default: guessed, 3 or 4)')
     ap.add_argument('--key', help='key for the sheet, e.g. D, or d for D minor (default: guessed)')
     ap.add_argument('--start', type=float, default=0, help='skip the first SECONDS of the video (an intro, logo or title card)')
@@ -479,17 +619,20 @@ def main():
     ap.add_argument('--threshold', type=int, help='brightness a bar must reach (default: measured); lower it when dark bars are missed')
     a = ap.parse_args()
     if not a.src and not a.check: ap.error('give a link or a video file')
-    formats = {f.strip().lower().lstrip('.') for f in (a.formats or ask('Outputs, comma separated (' + ', '.join(FORMATS) + ')', 'mid,musicxml,pdf')).split(',') if f.strip()}
+    requested = a.formats or ('review' if a.calibrate_only else
+                              ask('Outputs, comma separated (' + ', '.join(FORMATS) + ')', 'mid,musicxml,pdf'))
+    formats = {f.strip().lower().lstrip('.') for f in requested.split(',') if f.strip()}
     formats = {'mid' if f in ('midi', 'mid') else 'musicxml' if f in ('xml', 'mxl') else f for f in formats}
     if formats - set(FORMATS): ap.error(f'unknown format(s) {", ".join(sorted(formats - set(FORMATS)))}; pick from {", ".join(FORMATS)}')
-    need = missing(formats)
+    need = missing({'review'} if a.calibrate_only else formats)
     if a.check:
         describe(need); log('all prerequisites present' if not need else 'rerun with --install to install them')
         sys.exit(1 if need else 0)
-    try:
-        lo, hi = key_range(a.keys or ask('Your keyboard: number of keys (' + ', '.join(KEYBOARDS) + ') or a range like C2-C7', '88'))
-    except ValueError as err:
-        ap.error(str(err))
+    if not a.calibrate_only:
+        try:
+            lo, hi = key_range(a.keys or ask('Your keyboard: number of keys (' + ', '.join(KEYBOARDS) + ') or a range like C2-C7', '88'))
+        except ValueError as err:
+            ap.error(str(err))
     if need:
         describe(need)
         if not (a.install or ask('Install them now? (y/n)', 'n').lower().startswith('y')):
@@ -501,24 +644,57 @@ def main():
     # One folder per song. yt-dlp writes | : ? as fullwidth in file names, so a cached file and its link name the same folder
     song = re.sub(r'\s+', ' ', re.sub(r'[\\/:*?"<>|｜：？＂／＼＊＜＞]', '', title)).strip()
     folder = os.path.join(a.out, song); os.makedirs(folder, exist_ok=True)
-    stem = os.path.join(folder, song + ('' if (lo, hi) == (21, 108) else f' ({hi - lo + 1} keys)'))
-    log(f'video: {path}')
-    cap = cv2.VideoCapture(path); fps = cap.get(cv2.CAP_PROP_FPS)
-    still = np.median(sample_frames(cap), 0).astype(np.uint8)
+    is_image = a.calibrate_only and os.path.splitext(path)[1].lower() in ('.png', '.jpg', '.jpeg', '.webp', '.bmp')
+    log(f'{"image" if is_image else "video"}: {path}')
+    diagnostic = None
+    with_diagnostic = a.calibrate_only or 'review' in formats
+    if is_image:
+        diagnostic = cv2.imread(path)
+        if diagnostic is None:
+            sys.exit('could not read the keyboard image')
+        still = value(diagnostic)
+    else:
+        cap = cv2.VideoCapture(path)
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        samples = sample_frames(cap)
+        if not len(samples) or fps <= 0:
+            cap.release()
+            sys.exit('could not read video frames')
+        still = np.median(samples, 0).astype(np.uint8)
+        del samples
+        if with_diagnostic:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) // 2)
+            ok, frame = cap.read()
+            diagnostic = frame if ok else cv2.cvtColor(still, cv2.COLOR_GRAY2BGR)
     try:
-        keys, top = keyboard(still, note_number(a.lowest) if a.lowest else None)
-    except (StopIteration, ValueError, IndexError):
-        sys.exit('could not find a piano keyboard in the video: it needs a keyboard with bars falling onto it (or rising from it)')
-    log(f'keyboard in the video: {len(keys)} keys {name(keys[0][0])}-{name(keys[-1][0])}, top at row {top}, {fps:g} fps')
+        keys, top = keyboard(still, a.lowest, anchor=a.anchor, strict=a.strict_calibration)
+    except ValueError as err:
+        sys.exit(f'keyboard calibration: {err}')
+    detail = '' if is_image else f', {fps:g} fps'
+    log(f'keyboard in the {"image" if is_image else "video"}: {len(keys)} keys {name(keys[0][0])}-{name(keys[-1][0])}, top at row {top}{detail}')
+    if with_diagnostic:
+        destination = folder if a.calibrate_only else os.path.join(folder, 'review')
+        os.makedirs(destination, exist_ok=True)
+        before = os.path.join(destination, 'keyboard-before-fit.png')
+        keyboard_review(diagnostic, keys, top, before)
+    if a.calibrate_only:
+        if not is_image:
+            cap.release()
+        log(f'wrote {before} (before fitting to the bars)')
+        return
+    stem = os.path.join(folder, song + ('' if (lo, hi) == (21, 108) else f' ({hi - lo + 1} keys)'))
     ys = bar_rows(still, top); bg = still[ys].astype(int)
     try:
         v = bar_speed(cap, fps, ys, bg)
     except AssertionError as err:
         sys.exit(str(err))
     roll, t0 = read_roll(cap, ys, bg, v, top)
+    cap.release()
     cut = max(0, int(a.start * fps) - t0); roll, t0 = roll[cut:], t0 + cut
     if a.end: roll = roll[:max(1, int(a.end * fps) - t0)]
     keys = fit_keys(roll, keys)
+    if 'review' in formats:
+        keyboard_review(diagnostic, keys, top, os.path.join(destination, 'keyboard-after-fit.png'))
     frames = bars_to_notes(roll, keys, fps, a.threshold)
     if not frames: sys.exit('found the keyboard but no bars reaching it: no notes to write')
     notes = [((s + t0) / fps, (e + t0) / fps, p) for s, e, p in frames]

@@ -57,7 +57,74 @@ def frame(f, rng):
     return img
 
 
+def keyboard_image(low, high, *, missing=(), extra=(), separators=True):
+    """Draw a keyboard band with the centres displaced as on physical keys."""
+    width = 30
+    whites = [p for p in range(low, high + 1) if p % 12 not in B.BLACK]
+    img = np.full((240, width * len(whites)), 12, np.uint8)
+    img[120:, :] = 225
+    centers = {}
+    for i, p in enumerate(whites):
+        centers[p] = (i + 0.5) * width
+        x = (i + 1) * width
+        if separators and i + 1 < len(whites):
+            img[120:, x] = 62
+        if i + 1 < len(whites) and (p + 1) % 12 in B.BLACK:
+            offset = {1: -3, 3: 3, 6: -4, 8: 0, 10: 4}[p % 12 + 1]
+            centers[p + 1] = x + offset
+            if p + 1 not in missing:
+                img[120:200, x + offset - 9:x + offset + 9] = 26
+        if p in extra:
+            img[122:198, x - 9:x + 9] = 24
+    return img, centers
+
+
+def check_keyboard():
+    def assert_keys(keys, centers, exact=True):
+        expected = list(sorted(centers))
+        got = [p for p, _, _ in keys]
+        assert len(got) == len(expected), (got, expected)
+        assert (got == expected if exact else [p % 12 for p in got] == [p % 12 for p in expected]), (got, expected)
+        assert max(abs(x - centers[p]) for (_, x, _), p in zip(keys, expected)) < 8
+
+    for size in ('25', '49', '61', '88'):
+        lo, hi = B.key_range(size)
+        img, centers = keyboard_image(lo, hi)
+        keys, top = B.keyboard(img)
+        assert top == 120
+        assert_keys(keys, centers)
+    for lo in (48, 50, 52, 53, 55, 57, 59):
+        img, centers = keyboard_image(lo, lo + 24, separators=False)
+        assert_keys(B.keyboard(img)[0], centers, exact=False)
+
+    img, centers = keyboard_image(43, 79, missing=(46, 61, 70), extra=(47, 59))
+    img = img[:, 5:-4].copy()
+    rng = np.random.default_rng(42)
+    img = np.clip(img.astype(int) + rng.integers(-10, 11, img.shape), 0, 255).astype(np.uint8)
+    centers = {p: x - 5 for p, x in centers.items()}
+    assert_keys(B.keyboard(img, anchor=(60, centers[60]), strict=True)[0], centers)
+    assert_keys(B.keyboard(img, lowest=43)[0], centers)
+
+    def assert_calibration_error(text, image, **options):
+        try:
+            B.keyboard(image, **options)
+        except ValueError as err:
+            assert text in str(err), err
+        else:
+            raise AssertionError(f'expected calibration error: {text}')
+
+    assert_calibration_error('ambiguous black-key pattern', img)
+    assert_calibration_error('octave is uncertain', keyboard_image(43, 79)[0], strict=True)
+    assert_calibration_error('does not match', img, lowest=44)
+    assert_calibration_error('does not match', img, lowest=43, anchor=(72, centers[60]))
+
+    img, centers = keyboard_image(60, 71, missing=(68, 70))
+    assert_calibration_error('ambiguous black-key pattern', img)
+    assert_keys(B.keyboard(img, lowest=60)[0], centers)
+
+
 def main():
+    check_keyboard()
     rng = np.random.default_rng(0)
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, 'synthetic.mp4')
