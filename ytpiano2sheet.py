@@ -107,7 +107,7 @@ def keyboard(still, lowest=None):
     phase = np.angle(np.exp(2j * np.pi * np.array(seps) / ww).mean()) / (2 * np.pi) * ww
     # Group of two black keys (C#, D#): wide gap (3 semitones) before and after, narrow (2) between. C# sits on or near the C|D boundary, on real pianos and on evenly spaced visualizers alike
     wide = np.r_[True, gaps > 2.5 / 12 * octave, True]
-    i2 = next(i for i in range(len(xb) - 1) if wide[i] and not wide[i + 1] and wide[i + 2])
+    i2 = next(i for i in range(1, len(xb) - 2) if wide[i] and not wide[i + 1] and wide[i + 2])
     k_cd = round((xb[i2] - phase) / ww)                       # boundary index of C|D, so the C cell is k_cd - 1
     steps = [0, 2, 4, 5, 7, 9, 11]
     pc_of = lambda k: steps[(k - (k_cd - 1)) % 7] + 12 * ((k - (k_cd - 1)) // 7)  # semitones above that C
