@@ -162,6 +162,32 @@ With a smaller keyboard (`-k 61`) the files are named `<title> (61 keys).*`.
 
 With `-k 61` (or any size or range), notes outside your keyboard move up or down by whole octaves until they fit. The note names stay, so the harmony does not change; a note that lands on a key already held merges into it. The log says how many notes moved.
 
+## Bibliothèque familiale avec Docker
+
+L’interface web est indépendante de la ligne de commande. Crée un compte par personne, puis démarre la bibliothèque et son service de conversion.
+
+```bash
+uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user matthieu
+uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user alice
+docker compose up -d --build
+```
+
+Ouvre [la bibliothèque locale](http://127.0.0.1:8000) et connecte-toi. La commande de gestion crée `config/users.json` avec les mots de passe hachés et la clé de session. Compose monte ce fichier en lecture seule. Après une modification des comptes, recharge la configuration avec `docker compose up -d --force-recreate web`. Sur Linux, si ton identifiant ou groupe numériques diffèrent de 1000, fournis `APP_UID` et `APP_GID` à Compose lors de la construction.
+
+- **Convertir** accepte une URL YouTube ou une vidéo envoyée depuis l’appareil, jusqu’à 512 Mio. Le traitement se poursuit en arrière-plan. Les téléchargements terminés sont réutilisés grâce à l’identifiant YouTube. Si YouTube demande une vérification, tu peux utiliser le formulaire d’envoi de fichier.
+- **Bibliothèque** conserve le titre de la vidéo, le MIDI et le nom de la personne qui l’a ajouté. La recherche, les compteurs d’ouverture et les favoris fonctionnent par compte. Les morceaux et l’activité de la famille sont visibles par les personnes connectées.
+- **Pistes et mains** affiche les couleurs estimées. Les réglages de main s’appliquent aux MIDI téléchargés par le compte qui les a choisis.
+- **Symplethesia** télécharge le MIDI et ouvre le lecteur web pour y importer le fichier. Le bouton **Partager** apparaît quand le navigateur et l’appareil acceptent le partage de fichiers MIDI. Le choix de l’application dépend de l’appareil. [Lecteur web](https://app.symplethesia.com/) · [Partage de fichiers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API)
+
+Le volume Compose `library` contient la base SQLite, les MIDI et le cache vidéo. Pour ajouter des MIDI existants, monte leur dossier en lecture seule le temps de l’import.
+
+```bash
+docker compose run --rm --no-deps -v "/chemin/vers/mes-midi:/import:ro" worker \
+  python -m web.manage import /import --owner matthieu
+```
+
+Pour les téléphones et les autres ordinateurs, configure une adresse HTTPS sur ton réseau avec un proxy vers le port 8000, puis définis `YTPIANO2SHEET_HTTPS=1` pour activer les cookies sécurisés. `YTPIANO2SHEET_BIND` et `YTPIANO2SHEET_PORT` permettent de modifier l’écoute du port côté hôte.
+
 ## Tests
 
 ```
@@ -169,6 +195,13 @@ uv run test_ytpiano2sheet.py
 ```
 
 Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. It also draws a synthetic falling-bars video with known notes and checks every note, the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
+
+The family app tests exercise authentication, a real offline video conversion, the shared library, MIDI downloads, per-user settings and YouTube cache reuse.
+
+```bash
+uv run --python 3.13 --with-requirements web/requirements.txt --with numpy \
+  --with opencv-python-headless --with mido --with yt-dlp python -m unittest web.test_app
+```
 
 ## Accuracy and limits
 

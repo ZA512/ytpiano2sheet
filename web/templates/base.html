@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <meta name="theme-color" content="#f5f4ed">
+  <link rel="icon" href="data:,">
+  <title>{% block title %}Piano en famille{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="{{ url_for('library') }}">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+        Piano en famille
+      </a>
+      {% if username %}
+      <nav class="tabs" aria-label="Navigation principale">
+        <a href="{{ url_for('library') }}" {% if request.endpoint == 'library' %}aria-current="page"{% endif %}>Bibliothèque</a>
+        <a href="{{ url_for('conversion') }}" {% if request.endpoint == 'conversion' %}aria-current="page"{% endif %}>Convertir</a>
+      </nav>
+      <form class="account" method="post" action="{{ url_for('logout') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <span class="account-name">{{ username }}</span>
+        <button type="submit" class="quiet sign-out">Déconnexion</button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+  <main class="shell {% block shell %}{% endblock %}">
+    {% for kind, message in get_flashed_messages(with_categories=true) %}
+      <p class="notice {{ kind }}" role="status">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

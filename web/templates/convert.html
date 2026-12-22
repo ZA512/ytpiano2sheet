@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% block title %}Convertir · Piano en famille{% endblock %}
+{% block content %}
+  <div class="page-heading">
+    <h1>Convertir une vidéo</h1>
+    <p>Les MIDI générés rejoignent la bibliothèque familiale.</p>
+  </div>
+  <div class="convert-layout">
+    <form class="panel convert-form" method="post" action="{{ url_for('submit_job') }}" enctype="multipart/form-data" data-convert>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="choice" role="group" aria-label="Source de la vidéo" data-choice hidden>
+        <button type="button" class="quiet" data-source="youtube" aria-pressed="true">Lien YouTube</button>
+        <button type="button" class="quiet" data-source="upload" aria-pressed="false">Fichier vidéo</button>
+      </div>
+      <div class="source" data-source-field="youtube">
+        <label>Lien YouTube <input type="url" name="url" inputmode="url" placeholder="https://youtu.be/…" maxlength="2048"></label>
+      </div>
+      <div class="source" data-source-field="upload">
+        <label>Vidéo depuis ton appareil
+          <input type="file" name="video" accept="{{ extensions | join(',') }}" aria-describedby="upload-limit">
+        </label>
+        <p class="hint" id="upload-limit">Jusqu’à {{ max_upload }} Mio.</p>
+      </div>
+      <div class="conversion-options">
+        <label>Clavier de sortie
+          <select name="keys">
+            {% for size in sizes %}<option value="{{ size }}" {% if size == '61' %}selected{% endif %}>{{ size }} touches</option>{% endfor %}
+          </select>
+        </label>
+        <label class="checkbox"><input type="checkbox" name="colors" value="1" checked> Une piste par couleur</label>
+      </div>
+      <details class="options">
+        <summary>Réglages de calibration</summary>
+        <div class="option-fields">
+          <label>Touche blanche la plus basse <input name="lowest" placeholder="G1" maxlength="8"></label>
+          <label>Repère note et position <input name="anchor" placeholder="C4@404" maxlength="24"></label>
+        </div>
+      </details>
+      <button type="submit" class="primary">Créer le MIDI</button>
+      <p class="hint" data-submit-status aria-live="polite" hidden></p>
+    </form>
+    <section class="panel queue" aria-labelledby="queue-title">
+      <h2 id="queue-title">Mes conversions</h2>
+      <ul class="job-list" data-jobs="{{ url_for('jobs_status') }}" data-library="{{ url_for('library') }}" aria-live="polite">
+        {% for job in jobs %}
+          <li>
+            <span class="job-title">{{ job.title }}</span>
+            <span class="job-state {{ job.state }}">{{ states[job.state] }}</span>
+            {% if job.error or job.warning %}<p>{{ job.error or job.warning }}</p>{% endif %}
+            {% if job.state == 'ready' %}<a href="{{ url_for('library', _anchor='song-' + job.id) }}">Voir dans la bibliothèque</a>{% endif %}
+          </li>
+        {% else %}
+          <li class="hint">Tes conversions apparaîtront ici.</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+{% endblock %}

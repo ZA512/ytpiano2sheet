@@ -15,3 +15,6 @@ __pycache__/
 *.pyc
 .venv/
 .DS_Store
+# Family app secrets
+config/users.json
+.env

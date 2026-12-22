@@ -1,0 +1,44 @@
+name: ytpiano2sheet
+
+x-app: &app
+  image: ytpiano2sheet-family:local
+  build:
+    context: .
+    args:
+      APP_UID: ${APP_UID:-1000}
+      APP_GID: ${APP_GID:-1000}
+  init: true
+  restart: unless-stopped
+  volumes:
+    - library:/data
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  web:
+    <<: *app
+    environment:
+      YTPIANO2SHEET_USERS: /run/secrets/users
+      YTPIANO2SHEET_HTTPS: ${YTPIANO2SHEET_HTTPS:-0}
+    secrets:
+      - users
+    ports:
+      - "${YTPIANO2SHEET_BIND:-127.0.0.1}:${YTPIANO2SHEET_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+  worker:
+    <<: *app
+    command: ["python", "-m", "web.worker"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  library:
+
+secrets:
+  users:
+    file: ${YTPIANO2SHEET_USERS_FILE:-./config/users.json}

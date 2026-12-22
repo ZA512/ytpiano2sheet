@@ -35,14 +35,15 @@ def key_x(p):
     return (white_index(p - 1) + 1 + off) * WW
 
 
-def frame(f, rng):
+def frame(f, rng, two_colors=False):
     img = np.full((H, W, 3), 8, np.uint8)
     t = f / FPS
     for s, d, p in NOTES:                              # bars: bottom reaches TOP at the onset
         bottom = TOP - (s - t) * FPS * V; top = bottom - d * FPS * V
         if bottom < 0 or top > TOP: continue
         w = (0.85 if p % 12 not in B.BLACK else 0.55) * WW; x = key_x(p)
-        cv2.rectangle(img, (int(x - w / 2), int(max(top, 0))), (int(x + w / 2), int(min(bottom, TOP - 1))), (70, 90, 255), -1)
+        color = (255, 170, 45) if two_colors and p < 59 else (70, 90, 255)
+        cv2.rectangle(img, (int(x - w / 2), int(max(top, 0))), (int(x + w / 2), int(min(bottom, TOP - 1))), color, -1)
     for s in (2.0, 4.0, 6.0):                          # bar lines: thin, full width, moving with the bars across held notes
         y = int(TOP - (s - t) * FPS * V)
         if 0 <= y < TOP - 2: img[y:y + 2] = 200
