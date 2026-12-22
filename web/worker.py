@@ -67,6 +67,36 @@ def run_command(args, timeout):
         return result, '\n'.join(head + list(tail))
 
 
+def youtube_failure(output, code):
+    """Keep yt-dlp's relevant error and map common responses to specific guidance."""
+    lines = output.splitlines()
+    errors = [line for line in lines if line.startswith('ERROR:')]
+    report = '\n'.join(errors or lines).lower()
+    detail = errors[-1] if errors else ''
+    if detail:
+        detail = re.sub(r'https?://\S+', '[adresse masquée]', detail)
+        detail = ''.join(char for char in detail if char.isprintable())[:360]
+    if any(fragment in report for fragment in ('not a bot', 'sign in to confirm', 'login required')):
+        message = 'YouTube demande une vérification ou une connexion. Utilise le formulaire d’envoi de vidéo.'
+    elif 'http error 429' in report or 'too many requests' in report:
+        message = 'Le serveur vidéo limite temporairement les requêtes (HTTP 429). Utilise le formulaire d’envoi de vidéo.'
+    elif 'http error 403' in report or '403 forbidden' in report:
+        message = 'Le serveur vidéo a refusé la requête (HTTP 403). La page YouTube peut rester visible dans ton navigateur.'
+    elif any(fragment in report for fragment in ('requested format is not available', 'no video formats found', 'only images are available')):
+        message = 'YouTube ne fournit aucun flux vidéo utilisable par le service pour ce lien.'
+    elif 'private video' in report or 'video unavailable' in report:
+        message = 'YouTube indique que la vidéo est privée ou indisponible pour le service.'
+    elif 'larger than max-filesize' in report:
+        message = 'La vidéo dépasse la limite de téléchargement de 512 Mio.'
+    elif code == 0:
+        message = 'yt-dlp a terminé sans fournir un fichier vidéo exploitable.'
+    else:
+        message = 'Téléchargement YouTube impossible.'
+        if detail:
+            message += ' ' + detail.removeprefix('ERROR:').strip()
+    return message, detail
+
+
 def acquire(root, video_id):
     if not VIDEO_ID.fullmatch(video_id):
         raise ConversionError('Identifiant YouTube invalide.')
@@ -87,17 +117,16 @@ def acquire(root, video_id):
         temp = Path(temporary)
         code, output = run_command([
             sys.executable, '-m', 'yt_dlp', '--ignore-config', '--no-js-runtimes', '--no-playlist', '--no-progress',
-            '--socket-timeout', '20', '--retries', '0', '--fragment-retries', '0',
+            '--socket-timeout', '20', '--retries', '0', '--extractor-retries', '0', '--fragment-retries', '0',
             '--max-filesize', '512M', '--no-write-playlist-metafiles', '--write-info-json',
             '--format', VIDEO_FORMAT, '--output', str(temp / 'video.%(ext)s'), '--', url,
         ], timeout=600)
         media = [path for path in temp.iterdir() if path.stem == 'video'
                  and path.suffix in VIDEO_EXTENSIONS and path.is_file() and path.stat().st_size]
         if code or len(media) != 1:
-            report = output.lower()
-            if any(word in report for word in ('bot', 'confirm you', 'sign in', 'login required')):
-                raise ConversionError('YouTube demande une vérification. Tu peux envoyer la vidéo depuis ton appareil.')
-            raise ConversionError('Téléchargement YouTube impossible. Vérifie le lien ou envoie le fichier vidéo.')
+            message, detail = youtube_failure(output, code)
+            print(f'YouTube {video_id} (yt-dlp {code}) — {detail or message}', file=sys.stderr, flush=True)
+            raise ConversionError(message)
         info = json.loads((temp / 'video.info.json').read_text(encoding='utf-8'))
         title = safe_title(info.get('title') or video_id)
         folder.mkdir(exist_ok=True)

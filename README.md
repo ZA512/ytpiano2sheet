@@ -188,6 +188,8 @@ docker compose run --rm --no-deps -v "/chemin/vers/mes-midi:/import:ro" worker \
 
 Pour les téléphones et les autres ordinateurs, configure une adresse HTTPS sur ton réseau avec un proxy vers le port 8000, puis définis `YTPIANO2SHEET_HTTPS=1` pour activer les cookies sécurisés. `YTPIANO2SHEET_BIND` et `YTPIANO2SHEET_PORT` permettent de modifier l’écoute du port côté hôte.
 
+Si une conversion YouTube échoue, consulte son état dans **Mes conversions**. Pour voir le message de `yt-dlp` associé à l’identifiant de la vidéo, utilise `docker compose logs --tail=50 worker` après l’échec.
+
 ## Tests
 
 ```

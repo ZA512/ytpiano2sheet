@@ -1,6 +1,7 @@
 """Family flow against SQLite and the real offline conversion worker."""
 
-from io import BytesIO
+from contextlib import redirect_stderr
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -16,7 +17,7 @@ from test_ytpiano2sheet import FPS, H, W, frame
 from web.app import create_app
 from web.source import youtube_id
 from web.storage import database
-from web.worker import acquire, process_one
+from web.worker import acquire, process_one, youtube_failure
 
 
 class FamilyAppTest(unittest.TestCase):
@@ -71,10 +72,10 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(len([track for track in tracks if track['color']]), 2, tracks)
         self.post(alice, f'{song}/hands', **{f"track-{tracks[0]['track']}": 'right'})
         self.post(alice, f'{song}/favorite')
-        downloaded = self.post(alice, f'{song}/file')
-        self.assertEqual(downloaded.status_code, 200)
-        self.assertIn('familiale', downloaded.headers['Content-Disposition'])
-        self.assertEqual(mido.MidiFile(file=BytesIO(downloaded.data)).tracks[tracks[0]['track']].name, 'Right hand')
+        with self.post(alice, f'{song}/file') as downloaded:
+            self.assertEqual(downloaded.status_code, 200)
+            self.assertIn('familiale', downloaded.headers['Content-Disposition'])
+            self.assertEqual(mido.MidiFile(file=BytesIO(downloaded.data)).tracks[tracks[0]['track']].name, 'Right hand')
         with self.post(bob, f'{song}/file', share='1') as prepared:
             self.assertEqual(prepared.status_code, 200)
         with database(self.root) as db:
@@ -111,6 +112,34 @@ class FamilyAppTest(unittest.TestCase):
         with database(self.root) as db:
             queued = db.execute("SELECT kind, source, state FROM jobs").fetchone()
         self.assertEqual(tuple(queued), ('youtube', video_id, 'queued'))
+
+    def test_youtube_failure_is_reported_without_retries(self):
+        alice = self.sign_in('alice')
+        self.post(alice, '/convert', url='https://youtu.be/oAIVepVfshM')
+        report = 'ERROR: unable to download video data: HTTP Error 403: Forbidden'
+        log = StringIO()
+        with patch('web.worker.run_command', return_value=(1, report)) as run, redirect_stderr(log):
+            self.assertTrue(process_one(self.root))
+            self.assertFalse(process_one(self.root))
+        run.assert_called_once()
+        self.assertIn('oAIVepVfshM', log.getvalue())
+        self.assertIn(report, log.getvalue())
+        self.assertIn('HTTP 403', alice.get('/jobs').get_json()[0]['error'])
+
+    def test_youtube_failure_categories(self):
+        cases = (
+            ("ERROR: Sign in to confirm you're not a bot", 'vérification'),
+            ('ERROR: HTTP Error 429: Too Many Requests', 'HTTP 429'),
+            ('ERROR: Requested format is not available', 'aucun flux vidéo'),
+            ('[download] File is larger than max-filesize', '512 Mio'),
+        )
+        for output, category in cases:
+            with self.subTest(category=category):
+                self.assertIn(category, youtube_failure(output, 1)[0])
+        report = 'ERROR: failed to fetch https://example.test/media?token=sensitive'
+        message, detail = youtube_failure(report, 1)
+        self.assertIn('failed to fetch', message)
+        self.assertNotIn('sensitive', message + detail)
 
 
 if __name__ == '__main__':
