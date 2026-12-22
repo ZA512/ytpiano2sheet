@@ -10,6 +10,22 @@ Use a YouTube link or upload a video file to convert it to MIDI. Everyone with a
 
 The web interface follows the browser's preferred supported language (English or French, including regional variants such as `en-GB` and `fr-CA`). French is used when the browser sends no supported language. To switch, change the language order in your browser and reload the page.
 
+![Family MIDI library with search, favorites, downloads and Symplethesia controls](docs/screenshots/family-midi-library.png)
+
+<details>
+<summary>Video conversion and progress</summary>
+
+![Conversion form with YouTube and video file options beside the conversion history](docs/screenshots/video-conversion.png)
+
+</details>
+
+<details>
+<summary>Track and hand assignments</summary>
+
+![Song details with two colored MIDI tracks assigned to the left and right hands](docs/screenshots/track-hand-assignments.png)
+
+</details>
+
 ### Run locally with Docker Compose
 
 Clone this fork, create a family account and start the app.
