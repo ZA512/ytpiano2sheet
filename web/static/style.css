@@ -95,10 +95,14 @@ summary { color: var(--muted); font-size: .87rem; font-weight: 650; }
 .job-list li { border-top: 1px solid var(--line); margin-top: 13px; padding-top: 13px; display: grid; gap: 4px; }
 .job-list p, .job-list a { font-size: .85rem; }
 .job-title { overflow-wrap: anywhere; font-weight: 650; }
-.job-state { color: var(--muted); font-size: .85rem; }
-.job-state.failed { color: var(--danger); }
-.job-state.ready { color: var(--green); }
-.job-state.downloading, .job-state.converting { color: var(--gold); }
+.job-steps { display: grid; gap: .3rem; margin: .35rem 0; font-size: .85rem; }
+.job-steps > div { display: flex; justify-content: space-between; align-items: baseline; gap: .65rem; }
+.job-state { margin: 0; white-space: nowrap; color: var(--muted); }
+.job-state.failed, .job-error { color: var(--danger); }
+.job-state.done { color: var(--green); font-weight: 650; }
+.job-state.active { color: var(--gold); font-weight: 650; }
+.job-progress { background: var(--canvas); border-radius: 6px; padding: .5rem .65rem; color: var(--muted); }
+.job-progress progress { display: block; width: 100%; margin-top: .35rem; height: .55rem; accent-color: var(--green); }
 .toolbar { display: flex; gap: 9px; padding: 11px; border: 1px solid var(--line); background: var(--paper); border-radius: 13px; }
 .search { flex: 1; }
 .search input { background: #fafaf4; }

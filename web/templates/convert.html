@@ -41,17 +41,8 @@
     </form>
     <section class="panel queue" aria-labelledby="queue-title">
       <h2 id="queue-title">Mes conversions</h2>
-      <ul class="job-list" data-jobs="{{ url_for('jobs_status') }}" data-library="{{ url_for('library') }}" aria-live="polite">
-        {% for job in jobs %}
-          <li>
-            <span class="job-title">{{ job.title }}</span>
-            <span class="job-state {{ job.state }}">{{ states[job.state] }}</span>
-            {% if job.error or job.warning %}<p>{{ job.error or job.warning }}</p>{% endif %}
-            {% if job.state == 'ready' %}<a href="{{ url_for('library', _anchor='song-' + job.id) }}">Voir dans la bibliothèque</a>{% endif %}
-          </li>
-        {% else %}
-          <li class="hint">Tes conversions apparaîtront ici.</li>
-        {% endfor %}
+      <ul class="job-list" data-jobs="{{ url_for('jobs_status') }}" aria-live="polite">
+        {% include 'job_list.html' %}
       </ul>
     </section>
   </div>

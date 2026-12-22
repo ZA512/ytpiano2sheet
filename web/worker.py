@@ -15,6 +15,7 @@ import threading
 import time
 
 from ytpiano2sheet import VIDEO_FORMAT
+from web.job_progress import parse_progress
 from web.source import VIDEO_EXTENSIONS
 from web.storage import data_directory, database, initialize, safe_title
 
@@ -28,11 +29,32 @@ class ConversionError(Exception):
 
 def update(root, job_id, state, *, error=None, warning=None, title=None):
     with database(root) as db:
-        db.execute('UPDATE jobs SET state=?, error=?, warning=?, title=COALESCE(?, title) WHERE id=?',
-                   (state, error, warning, title, job_id))
+        db.execute("""
+            UPDATE jobs SET failed_stage=CASE WHEN ?='failed' THEN state END,
+                state=?, error=?, warning=?, title=COALESCE(?, title), progress=NULL WHERE id=?
+        """, (state, state, error, warning, title, job_id))
 
 
-def run_command(args, timeout):
+def record_progress(root, job_id, stage):
+    last_phase, last_update = None, 0
+
+    def record(line):
+        nonlocal last_phase, last_update
+        progress = parse_progress(line)
+        if progress is None:
+            return
+        now = time.monotonic()
+        if progress['phase'] == last_phase and now - last_update < 0.8:
+            return
+        with database(root) as db:
+            db.execute('UPDATE jobs SET progress=? WHERE id=? AND state=?',
+                       (json.dumps(progress), job_id, stage))
+        last_phase, last_update = progress['phase'], now
+
+    return record
+
+
+def run_command(args, timeout, *, progress=None):
     head = []
     tail = deque(maxlen=12)
     limited = threading.Event()
@@ -53,6 +75,10 @@ def run_command(args, timeout):
         try:
             for line in process.stdout:
                 line = line.strip()[:500]
+                if line.startswith('progress|'):
+                    if progress:
+                        progress(line)
+                    continue
                 if len(head) < 6:
                     head.append(line)
                 else:
@@ -97,7 +123,7 @@ def youtube_failure(output, code):
     return message, detail
 
 
-def acquire(root, video_id):
+def acquire(root, video_id, *, progress=None):
     if not VIDEO_ID.fullmatch(video_id):
         raise ConversionError('Identifiant YouTube invalide.')
     folder = root / 'cache' / video_id
@@ -116,11 +142,13 @@ def acquire(root, video_id):
     with tempfile.TemporaryDirectory(dir=root / 'work') as temporary:
         temp = Path(temporary)
         code, output = run_command([
-            sys.executable, '-m', 'yt_dlp', '--ignore-config', '--no-js-runtimes', '--no-playlist', '--no-progress',
+            sys.executable, '-m', 'yt_dlp', '--ignore-config', '--no-js-runtimes', '--no-playlist',
+            '--progress', '--newline', '--progress-delta', '1',
+            '--progress-template', 'download:progress|download|%(progress.downloaded_bytes)s|%(progress.total_bytes)s',
             '--socket-timeout', '20', '--retries', '0', '--extractor-retries', '0', '--fragment-retries', '0',
             '--max-filesize', '512M', '--no-write-playlist-metafiles', '--write-info-json',
             '--format', VIDEO_FORMAT, '--output', str(temp / 'video.%(ext)s'), '--', url,
-        ], timeout=600)
+        ], timeout=600, progress=progress)
         media = [path for path in temp.iterdir() if path.stem == 'video'
                  and path.suffix in VIDEO_EXTENSIONS and path.is_file() and path.stat().st_size]
         if code or len(media) != 1:
@@ -143,8 +171,7 @@ def convert(root, job):
     title = job['title']
     upload = None
     if job['kind'] == 'youtube':
-        update(root, job_id, 'downloading')
-        video, title = acquire(root, job['source'])
+        video, title = acquire(root, job['source'], progress=record_progress(root, job_id, 'downloading'))
     else:
         upload = root / 'uploads' / job_id / job['source']
         video = upload
@@ -153,13 +180,13 @@ def convert(root, job):
     update(root, job_id, 'converting', title=title)
     with tempfile.TemporaryDirectory(dir=root / 'work') as path:
         arguments = [sys.executable, str(ROOT / 'ytpiano2sheet.py'), str(video), '-f', 'mid',
-                     '-k', job['keys'], '-o', path]
+                     '-k', job['keys'], '-o', path, '--progress']
         if job['colors']:
             arguments.append('--color-tracks')
         for field in ('lowest', 'anchor'):
             if job[field]:
                 arguments.extend((f'--{field}', job[field]))
-        code, output = run_command(arguments, timeout=1800)
+        code, output = run_command(arguments, timeout=1800, progress=record_progress(root, job_id, 'converting'))
         files = list(Path(path).rglob('*.mid'))
         if code or len(files) != 1:
             if 'keyboard calibration:' in output:
@@ -168,6 +195,7 @@ def convert(root, job):
             raise ConversionError('Aucun MIDI généré. Vérifie que le clavier et les barres sont visibles.')
         midi = files[0]
         tracks = midi.with_suffix('.tracks.json')
+        update(root, job_id, 'publishing', title=title)
         if tracks.is_file():
             tracks.replace(root / 'midi' / f'{job_id}.tracks.json')
         midi.replace(root / 'midi' / f'{job_id}.mid')
@@ -180,7 +208,8 @@ def convert(root, job):
 def process_one(root):
     with database(root) as db:
         job = db.execute("""
-            UPDATE jobs SET state='converting', error=NULL
+            UPDATE jobs SET state=CASE WHEN kind='youtube' THEN 'downloading' ELSE 'converting' END,
+                error=NULL, warning=NULL, failed_stage=NULL, progress=NULL
             WHERE id=(SELECT id FROM jobs WHERE state='queued' ORDER BY created, rowid LIMIT 1)
             RETURNING *
         """).fetchone()
@@ -202,7 +231,10 @@ def main():
     with (root / 'worker.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with database(root) as db:
-            db.execute("UPDATE jobs SET state='queued' WHERE state IN ('downloading', 'converting')")
+            db.execute("""
+                UPDATE jobs SET state='queued', progress=NULL
+                WHERE state IN ('downloading', 'converting', 'publishing')
+            """)
         while True:
             if not process_one(root):
                 time.sleep(1)

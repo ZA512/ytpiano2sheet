@@ -32,34 +32,31 @@ if (conversion) {
 const jobs = document.querySelector("[data-jobs]");
 if (jobs) {
   let lastResult = "";
+  let refreshing = false;
   async function refreshJobs() {
-    if (document.hidden) return;
+    if (document.hidden || refreshing) return;
+    refreshing = true;
     try {
-      const response = await fetch(jobs.dataset.jobs, { headers: { Accept: "application/json" } });
+      const response = await fetch(jobs.dataset.jobs, { headers: { Accept: "text/html" } });
       if (!response.ok || response.redirected) return;
       const result = await response.text();
       if (result === lastResult) return;
       lastResult = result;
-      const entries = JSON.parse(result);
-      if (!entries.length) return;
-      jobs.replaceChildren();
-      for (const item of entries) {
-        const row = jobs.appendChild(document.createElement("li"));
-        const title = row.appendChild(document.createElement("span"));
-        title.className = "job-title";
-        title.textContent = item.title;
-        const state = row.appendChild(document.createElement("span"));
-        state.className = "job-state " + item.state;
-        state.textContent = item.label;
-        if (item.error || item.warning) row.appendChild(document.createElement("p")).textContent = item.error || item.warning;
-        if (item.state === "ready") {
-          const link = row.appendChild(document.createElement("a"));
-          link.href = jobs.dataset.library + "#song-" + item.id;
-          link.textContent = "Voir dans la bibliothèque";
-        }
+      const fragment = document.createElement("template");
+      fragment.innerHTML = result;
+      const next = Array.from(fragment.content.children);
+      const current = Array.from(jobs.children);
+      if (next.length === current.length && next.every((row, i) => row.dataset.jobId === current[i].dataset.jobId)) {
+        next.forEach((row, i) => {
+          if (!row.isEqualNode(current[i])) current[i].replaceWith(row);
+        });
+      } else {
+        jobs.replaceChildren(fragment.content);
       }
     } catch (error) {
       // The next poll can recover from a temporary connection loss.
+    } finally {
+      refreshing = false;
     }
   }
   window.setInterval(refreshJobs, 2200);

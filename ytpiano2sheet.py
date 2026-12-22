@@ -36,6 +36,10 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
+def report_progress(phase, current=None, total=None):
+    log(f'progress|{phase}|{current if current is not None else ""}|{total if total is not None else ""}')
+
+
 def fetch(src, out):
     if os.path.exists(src):
         return src, os.path.splitext(os.path.basename(src))[0]
@@ -51,12 +55,14 @@ def value(img):
     return img.max(-1)  # brightness as HSV value: a pure red bar is as bright as a white one
 
 
-def sample_frames(cap, n=60):
+def sample_frames(cap, n=60, *, progress=None):
     """n frames spread over the video (value channel). Their median is the video with everything that moves (bars, hands, presses, particles) removed."""
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); frames = []
     for i in range(n):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (i + 0.5) / n)); ok, f = cap.read()
         if ok: frames.append(value(f))
+        if progress and ((i + 1) % 5 == 0 or i + 1 == n):
+            progress('sample', i + 1, n)
     return np.array(frames)
 
 
@@ -250,15 +256,19 @@ def lit_up(sig):
     return (sig > 25).mean() > 0.35
 
 
-def bar_speed(cap, fps, ys, bg, seconds=20):
+def bar_speed(cap, fps, ys, bg, seconds=20, *, progress=None):
     """Bar speed in px/frame along y (negative when bars rise from the keys), from how long the same pattern takes to get from one row to the next."""
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); n = min(total, int(seconds * fps))
     cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, total // 2 - n // 2))
     pick = np.linspace(0, len(ys) - 1, 8).astype(int); sig = []
+    if progress:
+        progress('speed', 0, n)
     for _ in range(n):
         ok, f = cap.read()
         if not ok: break
         sig.append(np.clip(value(f[ys[pick]]).astype(int) - bg[pick], 0, None))
+        if progress and (len(sig) % 120 == 0 or len(sig) == n):
+            progress('speed', len(sig), n)
     sig = np.array(sig, np.float32)                            # frames x rows x width
     sig[[lit_up(s) for s in sig]] = 0                          # a card or flash changes every row at once: no motion, a false lag 0
     sig -= sig.mean(0)
@@ -281,7 +291,7 @@ def bar_speed(cap, fps, ys, bg, seconds=20):
     return v
 
 
-def read_roll(cap, ys, bg, v, top, *, color=False):
+def read_roll(cap, ys, bg, v, top, *, color=False, progress=None):
     """Piano roll of the bars at the keyboard line: roll[T] is what reaches the keys at frame T + t0. Every row sees each bar at a different frame; shifted back by the travel time, the rows agree on bars and disagree on everything else (particles, sparks, flares), so their median keeps the bars."""
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
     shift = np.round((top - ys) / v).astype(int)               # frames from passing row y to reaching the keys
@@ -291,6 +301,8 @@ def read_roll(cap, ys, bg, v, top, *, color=False):
     if color:
         from color_tracks import ColorRoll
         colors = ColorRoll(len(roll), n, roll.shape[1])
+    if progress:
+        progress('read', 0, total)
 
     def emit(T):
         k = (T - s0) % B
@@ -311,7 +323,11 @@ def read_roll(cap, ys, bg, v, top, *, color=False):
                 colors.sample(frame, ys, sig, f + shift - s0)
         emit(f + s0)                                           # the last row for this keyboard frame just arrived
         f += 1
+        if progress and f % 120 == 0:
+            progress('read', f, total)
         if f % 600 == 0: log(f'  read {f}/{total} frames')
+    if progress:
+        progress('read', f, total)
     for T in range(f + s0, f + s1): emit(T)
     result = (roll[:f + B - 1], s0)
     return (*result, colors) if color else result
@@ -367,7 +383,7 @@ def fit_keys(roll, keys):
     return [(p, mid + a * (x - mid) + b, bl) for p, x, bl in keys]
 
 
-def bars_to_notes(roll, keys, fps, th=None):
+def bars_to_notes(roll, keys, fps, th=None, *, progress=None):
     """Notes (start frame, end frame, midi) from the roll. Each row's bright runs go to the key whose centre is nearest; a run too wide for one bar is split over the set of keys whose bars fit it best."""
     centers = np.array([x for _, x, _ in keys]); black = np.array([b for _, _, b in keys])
     ww = np.median(np.diff(centers[~black]))
@@ -408,12 +424,18 @@ def bars_to_notes(roll, keys, fps, th=None):
         return list(best)
 
     on = np.zeros((len(roll), len(keys)), bool); owner = {}
+    if progress:
+        progress('match', 0, len(rows))
     for T, rr in enumerate(rows):
         for s, e in rr:
             ks = keys_for(s, e)
             on[T, ks] = True
             for i in ks: owner[T, i] = (s, e, tuple(ks))
+        if progress and ((T + 1) % 600 == 0 or T + 1 == len(rows)):
+            progress('match', T + 1, len(rows))
     notes = []
+    if progress:
+        progress('notes', 0, len(keys))
     for i in range(len(keys)):
         for s, e in runs(on[:, i]):
             if e - s < 3:
@@ -434,6 +456,8 @@ def bars_to_notes(roll, keys, fps, th=None):
                 d = max(3, e - s)
                 if any(s >= d and on[s - d:s, j].all() and on[e:e + d, j].all() for j in partners): continue
             notes.append((s, e, keys[i][0]))
+        if progress and ((i + 1) % 5 == 0 or i + 1 == len(keys)):
+            progress('notes', i + 1, len(keys))
     log(f'threshold {th}, {len(junk)} pop-ups/flashes skipped, bar widths white {width[False]:.0f} black {width[True]:.0f} px, {len(notes)} notes')
     return sorted(notes)
 
@@ -651,12 +675,14 @@ def main():
     ap.add_argument('--calibrate-only', action='store_true', help='diagnose the keyboard from a video or image without reading the bars')
     ap.add_argument('--strict-calibration', action='store_true', help='require a note reference if the keyboard could fit at several octaves')
     ap.add_argument('--color-tracks', action='store_true', help='export one MIDI track per bar color family')
+    ap.add_argument('--progress', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--meter', help='meter for the sheet: 3 or 4 (quarters per bar), or 6/8, 9/8, 12/8 (default: guessed, 3 or 4)')
     ap.add_argument('--key', help='key for the sheet, e.g. D, or d for D minor (default: guessed)')
     ap.add_argument('--start', type=float, default=0, help='skip the first SECONDS of the video (an intro, logo or title card)')
     ap.add_argument('--end', type=float, help='stop at SECONDS of the video (an outro, end card or credits)')
     ap.add_argument('--threshold', type=int, help='brightness a bar must reach (default: measured); lower it when dark bars are missed')
     a = ap.parse_args()
+    progress = report_progress if a.progress else None
     if not a.src and not a.check: ap.error('give a link or a video file')
     requested = a.formats or ('review' if a.calibrate_only else
                               ask('Outputs, comma separated (' + ', '.join(FORMATS) + ')', 'mid,musicxml,pdf'))
@@ -695,7 +721,9 @@ def main():
     else:
         cap = cv2.VideoCapture(path)
         fps = cap.get(cv2.CAP_PROP_FPS)
-        samples = sample_frames(cap)
+        if progress:
+            progress('sample', 0, 60)
+        samples = sample_frames(cap, progress=progress)
         if not len(samples) or fps <= 0:
             cap.release()
             sys.exit('could not read video frames')
@@ -705,6 +733,8 @@ def main():
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) // 2)
             ok, frame = cap.read()
             diagnostic = frame if ok else cv2.cvtColor(still, cv2.COLOR_GRAY2BGR)
+    if progress:
+        progress('keyboard')
     try:
         keys, top = keyboard(still, a.lowest, anchor=a.anchor, strict=a.strict_calibration)
     except ValueError as err:
@@ -724,23 +754,29 @@ def main():
     stem = os.path.join(folder, song + ('' if (lo, hi) == (21, 108) else f' ({hi - lo + 1} keys)'))
     ys = bar_rows(still, top); bg = still[ys].astype(int)
     try:
-        v = bar_speed(cap, fps, ys, bg)
+        v = bar_speed(cap, fps, ys, bg, progress=progress)
     except AssertionError as err:
         sys.exit(str(err))
     with_colors = a.color_tracks and 'mid' in formats
-    roll, t0, *color_data = read_roll(cap, ys, bg, v, top, color=with_colors)
+    roll, t0, *color_data = read_roll(cap, ys, bg, v, top, color=with_colors, progress=progress)
     cap.release()
     cut = max(0, int(a.start * fps) - t0); roll, t0 = roll[cut:], t0 + cut
     if a.end: roll = roll[:max(1, int(a.end * fps) - t0)]
+    if progress:
+        progress('align')
     keys = fit_keys(roll, keys)
     if 'review' in formats:
         keyboard_review(diagnostic, keys, top, os.path.join(destination, 'keyboard-after-fit.png'))
-    frames = bars_to_notes(roll, keys, fps, a.threshold)
+    if progress:
+        progress('detect')
+    frames = bars_to_notes(roll, keys, fps, a.threshold, progress=progress)
     if not frames: sys.exit('found the keyboard but no bars reaching it: no notes to write')
     notes = [((s + t0) / fps, (e + t0) / fps, p) for s, e, p in frames]
     families = None
     if with_colors:
         from color_tracks import color_families
+        if progress:
+            progress('colors')
         hues = list(color_data[0].note_hues(frames, keys, cut))
         groups, families = color_families(hues, notes)
         midi_notes = [(*note, group) for note, group in zip(notes, groups, strict=True)]
@@ -749,6 +785,8 @@ def main():
     if (lo, hi) != (21, 108) or not all(lo <= p <= hi for _, _, p in notes):
         midi_notes = fold(midi_notes, lo, hi)
         notes = [note[:3] for note in midi_notes] if with_colors else midi_notes
+    if progress:
+        progress('write')
     written = []
     if 'mid' in formats:
         write_midi(midi_notes, stem + '.mid', families=families); written.append(stem + '.mid')

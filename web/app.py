@@ -17,13 +17,14 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template, requ
 import mido
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from web.job_progress import job_view
 from web.source import VIDEO_EXTENSIONS, youtube_id
 from web.storage import data_directory, database, initialize, safe_title, song_filename
 from ytpiano2sheet import HAND_NAMES, KEYBOARDS, calibration_note, keyboard_anchor
 
 STATES = {
     'queued': 'En attente', 'downloading': 'Téléchargement', 'converting': 'Conversion',
-    'ready': 'MIDI disponible', 'failed': 'Échec',
+    'publishing': 'Ajout à la bibliothèque', 'ready': 'MIDI disponible', 'failed': 'Échec',
 }
 MAX_UPLOAD_MIB = 512
 
@@ -160,19 +161,24 @@ def create_app(root=None, credentials=None):
 
     def recent_jobs():
         with database(root) as db:
-            return db.execute("""
-                SELECT id, title, state, error, warning FROM jobs WHERE owner=? AND kind != 'import'
+            rows = db.execute("""
+                SELECT id, title, kind, state, error, warning, failed_stage, progress
+                FROM jobs WHERE owner=? AND kind != 'import'
                 ORDER BY created DESC, rowid DESC LIMIT 20
             """, (session['user'],)).fetchall()
+        return [job_view(row) for row in rows]
 
     @app.get('/convert')
     def conversion():
-        return render_template('convert.html', jobs=recent_jobs(), states=STATES, sizes=KEYBOARDS,
+        return render_template('convert.html', jobs=recent_jobs(), sizes=KEYBOARDS,
                                extensions=sorted(VIDEO_EXTENSIONS), max_upload=MAX_UPLOAD_MIB)
 
     @app.get('/jobs')
     def jobs_status():
-        return jsonify([{**dict(job), 'label': STATES[job['state']]} for job in recent_jobs()])
+        jobs = recent_jobs()
+        if request.accept_mimetypes.best == 'text/html':
+            return render_template('job_list.html', jobs=jobs)
+        return jsonify([{**job, 'label': STATES[job['state']]} for job in jobs])
 
     @app.post('/convert')
     def submit_job():

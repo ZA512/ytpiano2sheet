@@ -16,7 +16,7 @@ from werkzeug.security import generate_password_hash
 from test_ytpiano2sheet import FPS, H, W, frame
 from web.app import create_app
 from web.source import youtube_id
-from web.storage import database
+from web.storage import SCHEMA, database, initialize
 from web.worker import acquire, process_one, youtube_failure
 
 
@@ -58,11 +58,17 @@ class FamilyAppTest(unittest.TestCase):
         result = self.post(alice, '/convert', video=(BytesIO(video.read_bytes()), 'Étude familiale.mp4'),
                            keys='61', colors='1')
         self.assertEqual(result.status_code, 303)
+        queued = alice.get('/jobs').get_json()[0]
+        self.assertEqual([step['status'] for step in queued['steps']], ['done', 'pending', 'pending'])
+        self.assertEqual(queued['steps'][0]['label'], 'Envoi du fichier')
         self.assertTrue(process_one(self.root))
         with database(self.root) as db:
             job = db.execute('SELECT * FROM jobs').fetchone()
         self.assertEqual(job['state'], 'ready', job['error'])
         self.assertEqual(job['owner'], 'alice')
+        complete = alice.get('/jobs').get_json()[0]
+        self.assertEqual([step['status'] for step in complete['steps']], ['done', 'done', 'done'])
+        self.assertIsNone(complete['progress'])
         job_id = job['id']
         song = f'/songs/{job_id}'
         page = bob.get('/').get_data(as_text=True)
@@ -96,7 +102,7 @@ class FamilyAppTest(unittest.TestCase):
             youtube_id('https://www.youtube.com/playlist?list=abcdef')
         self.assertEqual(self.post(alice, '/convert', url=f'https://youtu.be/{video_id}', keys='61').status_code, 303)
 
-        def download(command, timeout):
+        def download(command, timeout, *, progress):
             self.assertEqual(command[-1], f'https://www.youtube.com/watch?v={video_id}')
             self.assertIn('--no-playlist', command)
             dest = Path(command[command.index('--output') + 1]).parent
@@ -118,13 +124,52 @@ class FamilyAppTest(unittest.TestCase):
         self.post(alice, '/convert', url='https://youtu.be/oAIVepVfshM')
         report = 'ERROR: unable to download video data: HTTP Error 403: Forbidden'
         log = StringIO()
-        with patch('web.worker.run_command', return_value=(1, report)) as run, redirect_stderr(log):
+
+        def reject(command, timeout, *, progress):
+            progress('progress|download|5242880|10485760')
+            active = alice.get('/jobs').get_json()[0]
+            self.assertEqual([step['status'] for step in active['steps']], ['active', 'pending', 'pending'])
+            self.assertEqual(active['progress']['text'], '50 % · 5,0 Mio reçus')
+            fragment = alice.get('/jobs', headers={'Accept': 'text/html'}).get_data(as_text=True)
+            self.assertIn('Ajout à la bibliothèque', fragment)
+            self.assertIn('<progress', fragment)
+            return 1, report
+
+        with patch('web.worker.run_command', side_effect=reject) as run, redirect_stderr(log):
             self.assertTrue(process_one(self.root))
             self.assertFalse(process_one(self.root))
         run.assert_called_once()
         self.assertIn('oAIVepVfshM', log.getvalue())
         self.assertIn(report, log.getvalue())
-        self.assertIn('HTTP 403', alice.get('/jobs').get_json()[0]['error'])
+        failed = alice.get('/jobs').get_json()[0]
+        self.assertIn('HTTP 403', failed['error'])
+        self.assertEqual([step['status'] for step in failed['steps']], ['failed', 'pending', 'pending'])
+
+    def test_progress_with_unknown_total(self):
+        alice = self.sign_in('alice')
+        self.post(alice, '/convert', url='https://youtu.be/abcdefghijk')
+        with database(self.root) as db:
+            db.execute("UPDATE jobs SET state='converting', progress=?",
+                       (json.dumps({'phase': 'read', 'current': 2400, 'total': None}),))
+        job = alice.get('/jobs').get_json()[0]
+        self.assertEqual([step['status'] for step in job['steps']], ['done', 'active', 'pending'])
+        self.assertEqual(job['progress']['text'], '2\u202f400 images traitées')
+        self.assertNotIn('<progress', alice.get('/jobs', headers={'Accept': 'text/html'}).get_data(as_text=True))
+
+    def test_existing_database_gains_progress_fields(self):
+        legacy = self.root / 'legacy'
+        legacy.mkdir()
+        with database(legacy) as db:
+            db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', ''))
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES ('song', 'alice', 'import', 'old', 'Ancien MIDI', '61', 0, 'ready')
+            """)
+        initialize(legacy)
+        initialize(legacy)
+        with database(legacy) as db:
+            song = db.execute('SELECT title, state, progress, failed_stage FROM jobs').fetchone()
+        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None))
 
     def test_youtube_failure_categories(self):
         cases = (

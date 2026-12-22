@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     state TEXT NOT NULL DEFAULT 'queued',
     error TEXT,
     warning TEXT,
+    progress TEXT,
+    failed_stage TEXT,
     created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, created);
@@ -68,6 +70,12 @@ def initialize(root):
     with database(root) as db:
         db.execute('PRAGMA journal_mode = WAL')
         db.executescript(SCHEMA)
+        db.execute('BEGIN IMMEDIATE')
+        columns = {column['name'] for column in db.execute('PRAGMA table_info(jobs)')}
+        if 'progress' not in columns:
+            db.execute('ALTER TABLE jobs ADD COLUMN progress TEXT')
+        if 'failed_stage' not in columns:
+            db.execute('ALTER TABLE jobs ADD COLUMN failed_stage TEXT')
 
 
 def safe_title(text):
