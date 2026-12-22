@@ -152,6 +152,70 @@ class FamilyAppTest(unittest.TestCase):
                 add_user('alice', env_file=path)
             prompt.assert_not_called()
 
+    def test_first_sign_in_sets_password_for_listed_accounts_without_auth_json(self):
+        variables = {
+            'YTPIANO2SHEET_LOGINS': 'alice, bob, charlie',
+            'YTPIANO2SHEET_MIN_PASSWORD_LENGTH': '6',
+            'YTPIANO2SHEET_AUTH_JSON': '',
+            'YTPIANO2SHEET_USERS': str(self.root / 'absent.json'),
+        }
+        with patch.dict(os.environ, variables):
+            app = create_app(self.root)
+        client = app.test_client()
+        self.assertIn('Première connexion', client.get('/login').text)
+        result = self.post(client, '/login', username='alice', password='tulipe')
+        self.assertEqual(result.status_code, 303)
+        self.assertEqual(result.location, '/setup?account=alice')
+        english_setup = client.get(result.location, headers={'Accept-Language': 'en'}).text
+        self.assertIn('First sign-in', english_setup)
+        self.assertIn('At least 6 characters.', english_setup)
+        self.assertIn('value="alice"', english_setup)
+        self.assertEqual(client.get('/').status_code, 302)
+        self.assertEqual(client.post('/setup', data={'username': 'alice', 'password': 'tulipe'}).status_code, 400)
+        for username, password, confirmation, message in (
+            ('unlisted', 'tulipe', 'tulipe', 'Cet identifiant ne peut pas être configuré ici.'),
+            ('alice', 'court', 'court', 'Utilise entre 6 et 1024 caractères.'),
+            ('alice', 'tulipe', 'clavier', 'Les mots de passe diffèrent.'),
+        ):
+            result = self.post(client, '/setup', username=username, password=password, confirmation=confirmation)
+            self.assertIn(message, result.text)
+            self.assertEqual(client.get('/').status_code, 302)
+
+        for username in ('alice', 'bob', 'charlie'):
+            client = app.test_client()
+            client.get('/setup')
+            self.assertEqual(self.post(client, '/setup', username=username,
+                                       password='tulipe', confirmation='tulipe').status_code, 303)
+            self.assertEqual(client.get('/').status_code, 200)
+        with database(self.root) as db:
+            hashes = {row['username']: row['password_hash'] for row in db.execute('SELECT * FROM accounts')}
+        self.assertEqual(set(hashes), {'alice', 'bob', 'charlie'})
+        self.assertTrue(all(value.startswith('scrypt:') for value in hashes.values()))
+
+        with patch.dict(os.environ, {**variables, 'YTPIANO2SHEET_LOGINS': 'alice,charlie',
+                                     'YTPIANO2SHEET_MIN_PASSWORD_LENGTH': '12'}):
+            restarted = create_app(self.root)
+        self.assertEqual(restarted.secret_key, app.secret_key)
+        client = restarted.test_client()
+        client.get('/setup')
+        self.assertIn('Cet identifiant ne peut pas être configuré ici.',
+                      self.post(client, '/setup', username='alice', password='nouveau-secret',
+                                confirmation='nouveau-secret').text)
+        self.assertEqual(self.post(client, '/login', username='bob', password='tulipe').status_code, 200)
+        self.assertEqual(self.post(client, '/login', username='alice', password='tulipe').status_code, 303)
+
+    def test_web_setup_cannot_replace_a_legacy_password(self):
+        old_password = 'phrase de test familiale'
+        credentials = {'session_key': 'x' * 64, 'users': {'alice': generate_password_hash(old_password)}}
+        with patch.dict(os.environ, {'YTPIANO2SHEET_LOGINS': 'alice,bob'}):
+            self.app = create_app(self.root, credentials)
+        client = self.app.test_client()
+        client.get('/setup')
+        self.assertIn('Cet identifiant ne peut pas être configuré ici.',
+                      self.post(client, '/setup', username='alice', password='nouveau-secret',
+                                confirmation='nouveau-secret').text)
+        self.sign_in('alice')
+
     def test_upload_and_family_library(self):
         alice = self.sign_in('alice')
         bob = self.sign_in('bob')

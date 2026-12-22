@@ -42,25 +42,18 @@ unset PIANO_GHCR_TOKEN
 
 ### Comptes et démarrage
 
-Crée un compte par personne. La commande te demande le mot de passe et écrit son hachage dans `.env`. Elle préserve les autres comptes et la clé de session lors des ajouts suivants.
+Dans `.env`, indique les identifiants de ta famille, séparés par des virgules. Le minimum est de 12 caractères par défaut. Tu peux choisir une autre valeur entre 1 et 1024.
 
-La longueur minimale par défaut est de 12 caractères. Pour la modifier, ajoute par exemple `YTPIANO2SHEET_MIN_PASSWORD_LENGTH=6` à ton `.env` avant de lancer la commande de gestion. Les valeurs de 1 à 1024 sont acceptées. Le réglage s’applique à la création des comptes et aux changements de mot de passe.
-
-```bash
-docker run --rm -it --user "$(id -u):$(id -g)" \
-  --mount "type=bind,source=$PWD,target=/setup" \
-  ghcr.io/za512/ytpiano2sheet:latest \
-  python -m web.manage user matthieu --env-file /setup/.env
-
-docker compose config --quiet
-docker compose up -d --wait
+```dotenv
+YTPIANO2SHEET_LOGINS=matthieu,alice,bob
+YTPIANO2SHEET_MIN_PASSWORD_LENGTH=12
 ```
 
-Pour chaque compte suivant, répète la première commande avec son identifiant et applique la nouvelle configuration avec `docker compose up -d --wait web`. Conserve les apostrophes autour du JSON dans `.env`. Elles préservent les caractères `$` des hachages. [Syntaxe des fichiers .env dans Compose](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/#env-file-syntax)
+Dans **Compose Manager**, colle ces réglages dans **Edit Stack → ENV File**, puis lance **Compose Up**. Si ton stack utilise encore l'ancien fichier Compose qui exige `YTPIANO2SHEET_AUTH_JSON`, remplace son contenu dans **Edit Stack → Compose File** par le [Compose Unraid à jour](compose.yaml). Pour une installation depuis le terminal, lance `docker compose up -d --wait`.
 
-Si tu génères la ligne des comptes dans un conteneur temporaire avant de la coller dans l’éditeur `.env` de Compose Manager, passe la même valeur à ce conteneur avec `-e YTPIANO2SHEET_MIN_PASSWORD_LENGTH=6` dans la commande `docker run`, avant le nom de l’image.
+Ouvre ensuite `http://IP_DE_TON_UNRAID:8000`. Chaque membre clique sur **Première connexion**, saisit son identifiant et choisit son mot de passe. Pendant cette étape, la première personne qui choisit un mot de passe pour un identifiant le revendique. Une fois enregistré, le mot de passe est haché dans la base SQLite du dossier `appdata`. Garde ce dossier quand tu recrées les conteneurs. Retirer un identifiant de `YTPIANO2SHEET_LOGINS` désactive son accès web au prochain redémarrage du service, sauf s'il figure aussi dans les anciens comptes JSON.
 
-Ouvre ensuite `http://IP_DE_TON_UNRAID:8000` avec le port configuré dans `.env`. Si tu utilises le module Firefox, clique une fois sur son icône depuis la bibliothèque Unraid pour autoriser cette adresse.
+Si `YTPIANO2SHEET_AUTH_JSON` contient déjà des comptes, conserve sa valeur pour garder leurs mots de passe. Pour une nouvelle installation, laisse cette variable vide. Si tu utilises le module Firefox, clique une fois sur son icône depuis la bibliothèque Unraid pour autoriser cette adresse.
 
 ## Mettre à jour après un push
 

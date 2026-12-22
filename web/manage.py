@@ -7,24 +7,20 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import tempfile
 from uuid import uuid4
 
 from werkzeug.security import generate_password_hash
 
+from web.accounts import MAX_PASSWORD_LENGTH, USERNAME_PATTERN, minimum_password_length
 from web.storage import data_directory, database, initialize, safe_title
-
-MIN_PASSWORD_LENGTH_SETTING = 'YTPIANO2SHEET_MIN_PASSWORD_LENGTH'
-DEFAULT_MIN_PASSWORD_LENGTH = 12
-MAX_PASSWORD_LENGTH = 1024
 
 
 def add_user(username, *, env_file=None):
-    if not re.fullmatch(r'[\w.-]{1,40}', username):
+    if not USERNAME_PATTERN.fullmatch(username):
         raise SystemExit('Utilise un identifiant de 1 à 40 lettres, chiffres, points ou tirets.')
-    minimum_value = os.environ.get(MIN_PASSWORD_LENGTH_SETTING, str(DEFAULT_MIN_PASSWORD_LENGTH))
+    settings = {}
     if env_file is None:
         path = Path(os.environ.get('YTPIANO2SHEET_USERS', 'config/users.json'))
         raw = path.read_text(encoding='utf-8') if path.exists() else None
@@ -34,14 +30,10 @@ def add_user(username, *, env_file=None):
         path = env_file
         settings = dotenv_values(path, interpolate=False) if path.exists() else {}
         raw = settings.get('YTPIANO2SHEET_AUTH_JSON')
-        minimum_value = settings.get(MIN_PASSWORD_LENGTH_SETTING, minimum_value)
-    invalid_minimum = f'{MIN_PASSWORD_LENGTH_SETTING} doit être un entier de 1 à {MAX_PASSWORD_LENGTH}.'
     try:
-        minimum = int(minimum_value)
-    except (TypeError, ValueError):
-        raise SystemExit(invalid_minimum) from None
-    if not 1 <= minimum <= MAX_PASSWORD_LENGTH:
-        raise SystemExit(invalid_minimum)
+        minimum = minimum_password_length({**os.environ, **settings})
+    except ValueError as err:
+        raise SystemExit(str(err)) from None
     config = json.loads(raw) if raw else {'session_key': secrets.token_hex(32), 'users': {}}
     password = getpass('Mot de passe : ')
     if len(password) < minimum:

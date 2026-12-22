@@ -18,6 +18,7 @@ from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, r
 import mido
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from web.accounts import MAX_PASSWORD_LENGTH, auth_configuration, minimum_password_length, stored_session_key
 from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
 from web.source import VIDEO_EXTENSIONS, youtube_id
@@ -29,27 +30,20 @@ STATES = {
     'publishing': 'Ajout à la bibliothèque', 'ready': 'MIDI disponible', 'failed': 'Échec',
 }
 MAX_UPLOAD_MIB = 512
+PUBLIC_AUTH_PAGES = {'login', 'setup_account'}
 
 
 def create_app(root=None, credentials=None):
-    if credentials is None:
-        auth_json = os.environ.get('YTPIANO2SHEET_AUTH_JSON')
-        if auth_json:
-            credentials = json.loads(auth_json)
-        else:
-            path = Path(os.environ.get('YTPIANO2SHEET_USERS', 'config/users.json'))
-            credentials = json.loads(path.read_text(encoding='utf-8'))
-    users = credentials['users']
-    if not users or any(not isinstance(value, str) or not value.startswith('scrypt:') for value in users.values()):
-        raise ValueError('Définis au moins un compte avec la commande web.manage user.')
-    if len(credentials['session_key']) < 32:
-        raise ValueError('La clé de session doit contenir au moins 32 caractères.')
+    legacy_users, logins, session_key = auth_configuration(credentials)
+    allowed_users = legacy_users.keys() | logins
+    setup_users = logins - legacy_users.keys()
+    password_minimum = minimum_password_length(os.environ)
     root = data_directory() if root is None else Path(root)
     initialize(root)
     missing_user_hash = generate_password_hash(secrets.token_hex(24))
     app = Flask(__name__)
     app.config.update(
-        SECRET_KEY=credentials['session_key'],
+        SECRET_KEY=session_key or stored_session_key(root),
         SESSION_COOKIE_NAME='piano_library',
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE='Lax',
@@ -62,7 +56,7 @@ def create_app(root=None, credentials=None):
 
     @app.context_processor
     def template_context():
-        if 'csrf' not in session and (request.endpoint == 'login' or session.get('user') in users):
+        if 'csrf' not in session and (request.endpoint in PUBLIC_AUTH_PAGES or session.get('user') in allowed_users):
             session['csrf'] = secrets.token_urlsafe(32)
         return {
             'csrf': session.get('csrf', ''), 'username': session.get('user'), 'song_filename': song_filename,
@@ -76,7 +70,7 @@ def create_app(root=None, credentials=None):
         endpoint = request.endpoint
         if endpoint in (None, 'health', 'static'):
             return
-        if endpoint != 'login' and session.get('user') not in users:
+        if endpoint not in PUBLIC_AUTH_PAGES and session.get('user') not in allowed_users:
             if 'user' in session:
                 session.clear()
             return redirect(url_for('login'))
@@ -120,32 +114,83 @@ def create_app(root=None, credentials=None):
     def health():
         return 'ok'
 
+    def account_hash(username):
+        if username in legacy_users:
+            return legacy_users[username]
+        if username in setup_users:
+            with database(root) as db:
+                row = db.execute('SELECT password_hash FROM accounts WHERE username=?', (username,)).fetchone()
+            return row['password_hash'] if row else None
+        return None
+
+    def record_login_attempt():
+        address = request.remote_addr or 'local'
+        now = int(time.time())
+        with database(root) as db:
+            db.execute('DELETE FROM login_attempts WHERE since <= ?', (now - 600,))
+            attempts = db.execute("""
+                INSERT INTO login_attempts(address, since, attempts) VALUES (?, ?, 1)
+                ON CONFLICT(address) DO UPDATE SET attempts=attempts+1 RETURNING attempts
+            """, (address, now)).fetchone()[0]
+        if attempts > 12:
+            abort(429, 'Trop de tentatives. Réessaie dans quelques minutes.')
+
+    def sign_in(username):
+        with database(root) as db:
+            db.execute('DELETE FROM login_attempts WHERE address=?', (request.remote_addr or 'local',))
+        session.clear()
+        session.permanent = True
+        session['user'] = username
+        return redirect(url_for('library'), code=303)
+
     @app.route('/login', methods=['GET', 'POST'])
     def login():
-        if session.get('user') in users:
+        if session.get('user') in allowed_users:
             return redirect(url_for('library'))
         if request.method == 'POST':
+            record_login_attempt()
             username = request.form.get('username', '').strip()
             password = request.form.get('password', '')
-            address = request.remote_addr or 'local'
-            now = int(time.time())
-            with database(root) as db:
-                db.execute('DELETE FROM login_attempts WHERE since <= ?', (now - 600,))
-                attempts = db.execute("""
-                    INSERT INTO login_attempts(address, since, attempts) VALUES (?, ?, 1)
-                    ON CONFLICT(address) DO UPDATE SET attempts=attempts+1 RETURNING attempts
-                """, (address, now)).fetchone()[0]
-            if attempts > 12:
-                abort(429, 'Trop de tentatives. Réessaie dans quelques minutes.')
-            if len(password) <= 1024 and check_password_hash(users.get(username, missing_user_hash), password) and username in users:
-                with database(root) as db:
-                    db.execute('DELETE FROM login_attempts WHERE address=?', (address,))
-                session.clear()
-                session.permanent = True
-                session['user'] = username
-                return redirect(url_for('library'), code=303)
+            stored_hash = account_hash(username)
+            if username in setup_users and stored_hash is None:
+                return redirect(url_for('setup_account', account=username), code=303)
+            if len(password) <= MAX_PASSWORD_LENGTH and check_password_hash(stored_hash or missing_user_hash, password) and stored_hash:
+                return sign_in(username)
             flash('Identifiant ou mot de passe incorrect.', 'error')
-        return render_template('login.html')
+        return render_template('login.html', setup_available=bool(setup_users), password_maximum=MAX_PASSWORD_LENGTH)
+
+    @app.route('/setup', methods=['GET', 'POST'])
+    def setup_account():
+        if session.get('user') in allowed_users:
+            return redirect(url_for('library'))
+        if not setup_users:
+            return redirect(url_for('login'))
+        username = request.args.get('account', '')
+        if request.method == 'POST':
+            record_login_attempt()
+            username = request.form.get('username', '').strip()
+            password = request.form.get('password', '')
+            confirmation = request.form.get('confirmation', '')
+            unavailable = 'Cet identifiant ne peut pas être configuré ici. Essaie de te connecter.'
+            if username not in setup_users or account_hash(username) is not None:
+                flash(unavailable, 'error')
+            elif not password_minimum <= len(password) <= MAX_PASSWORD_LENGTH:
+                flash(translate('Utilise entre {minimum} et {maximum} caractères.', g.language,
+                                minimum=password_minimum, maximum=MAX_PASSWORD_LENGTH), 'error')
+            elif password != confirmation:
+                flash('Les mots de passe diffèrent.', 'error')
+            else:
+                password_hash = generate_password_hash(password)
+                with database(root) as db:
+                    created = db.execute("""
+                        INSERT INTO accounts(username, password_hash) VALUES (?, ?)
+                        ON CONFLICT(username) DO NOTHING
+                    """, (username, password_hash)).rowcount
+                if created:
+                    return sign_in(username)
+                flash(unavailable, 'error')
+        return render_template('login.html', setting_up=True, login_name=username,
+                               password_minimum=password_minimum, password_maximum=MAX_PASSWORD_LENGTH)
 
     @app.post('/logout')
     def logout():

@@ -41,7 +41,7 @@ Sign in at [http://127.0.0.1:8000](http://127.0.0.1:8000). Repeat the account co
 
 ### Deploy on Unraid
 
-Follow the [Unraid deployment guide](deploy/unraid/README.md) to use the published GHCR image. Configure accounts, the appdata directory and the port in `.env`. GitHub Actions tests the image before publishing it. To follow releases from `main` on an existing Unraid deployment, set `YTPIANO2SHEET_IMAGE=ghcr.io/za512/ytpiano2sheet:latest` in its `.env` and run these commands from the Compose directory.
+Follow the [Unraid deployment guide](deploy/unraid/README.md) to use the published GHCR image. List the allowed usernames in `.env` and let each person set a password on their first visit. GitHub Actions tests the image before publishing it. To follow releases from `main` on an existing Unraid deployment, set `YTPIANO2SHEET_IMAGE=ghcr.io/za512/ytpiano2sheet:latest` in its `.env` and run these commands from the Compose directory.
 
 ```bash
 docker compose pull
