@@ -146,9 +146,19 @@ def key_grid(xb, seps, black_width, lit):
     return plausible, ww, phase, range(first, last + 1)
 
 
-def keyboard(still, lowest=None, *, anchor=None, strict=False):
+def keyboard(still, lowest=None, *, anchor=None, strict=False, band=None):
     """Keys from the still (median) frame: list of (midi, center x, is_black), and the keyboard top row."""
     h, w = still.shape
+    if band is not None:
+        start, stop, percent = band
+        if percent:
+            start, stop = round(h * start / 100), round(h * stop / 100)
+        if not 0 <= start < stop <= h or stop - start < 11:
+            raise ValueError(f'--keyboard-band must span at least 11 rows inside the {h}-pixel image')
+        # Use the selected strip for pitch geometry. Its top is the strike line
+        # in the original frame, so bar timing stays in the original coordinates.
+        keys, _ = keyboard(still[start:stop], lowest, anchor=anchor, strict=strict)
+        return keys, start
     m = still.mean(1); th = max(15, 0.25 * np.percentile(m, 95))  # not m.max(): a glow line on the keys outshines them
     b = h - 1
     while b > 0 and m[b] < th: b -= 1                      # lowest bright row
@@ -536,6 +546,26 @@ def keyboard_anchor(text):
     raise argparse.ArgumentTypeError('use NOTE@X, e.g. C4@622, with X in source-image pixels from the left')
 
 
+def keyboard_band(text):
+    """Parse two vertical image positions in pixels or in percent of the source height."""
+    coord = r'([0-9]+(?:[.,][0-9]+)?%|[0-9]+)'
+    match = re.fullmatch(rf'{coord}\s*:\s*{coord}', text.strip())
+    if match:
+        first, last = match.groups()
+        try:
+            if first.endswith('%') and last.endswith('%'):
+                start, stop = (float(part[:-1].replace(',', '.')) for part in (first, last))
+                if 0 <= start < stop <= 100:
+                    return start, stop, True
+            elif not first.endswith('%') and not last.endswith('%'):
+                start, stop = int(first), int(last)
+                if start < stop:
+                    return start, stop, False
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError('use TOP:BOTTOM in source pixels (222:450) or percent (30.5%:62%)')
+
+
 def fold(notes, lo, hi):
     """Move notes outside lo..hi by whole octaves until they fit (same note name, so the harmony stays); a note landing on the same key while it is already down merges into it."""
     moved = [[s, e, p + 12 * max(0, -((p - lo) // 12)) - 12 * max(0, -((hi - p) // 12)), *attributes]
@@ -672,6 +702,7 @@ def main():
     ap.add_argument('--check', action='store_true', help='only check the prerequisites for --formats, then exit')
     ap.add_argument('--lowest', type=calibration_note, help='lowest white key calibrated in the image, e.g. A0 or C2')
     ap.add_argument('--anchor', type=keyboard_anchor, help='labelled key centre as NOTE@X, e.g. C4@622 (source pixels from the left)')
+    ap.add_argument('--keyboard-band', type=keyboard_band, help='select a keyboard when several are visible: strike line and bottom as TOP:BOTTOM (222:450 or 30.5%%:62%%)')
     ap.add_argument('--calibrate-only', action='store_true', help='diagnose the keyboard from a video or image without reading the bars')
     ap.add_argument('--strict-calibration', action='store_true', help='require a note reference if the keyboard could fit at several octaves')
     ap.add_argument('--color-tracks', action='store_true', help='export one MIDI track per bar color family')
@@ -736,7 +767,7 @@ def main():
     if progress:
         progress('keyboard')
     try:
-        keys, top = keyboard(still, a.lowest, anchor=a.anchor, strict=a.strict_calibration)
+        keys, top = keyboard(still, a.lowest, anchor=a.anchor, strict=a.strict_calibration, band=a.keyboard_band)
     except ValueError as err:
         sys.exit(f'keyboard calibration: {err}')
     detail = '' if is_image else f', {fps:g} fps'
@@ -752,7 +783,10 @@ def main():
         log(f'wrote {before} (before fitting to the bars)')
         return
     stem = os.path.join(folder, song + ('' if (lo, hi) == (21, 108) else f' ({hi - lo + 1} keys)'))
-    ys = bar_rows(still, top); bg = still[ys].astype(int)
+    ys = bar_rows(still, top)
+    if a.keyboard_band is not None and len(ys) < 2:
+        sys.exit('keyboard calibration: the chosen strike line leaves too little room above the keyboard to read the bars')
+    bg = still[ys].astype(int)
     try:
         v = bar_speed(cap, fps, ys, bg, progress=progress)
     except AssertionError as err:

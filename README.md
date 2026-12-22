@@ -123,6 +123,7 @@ Run in a terminal without options and it asks which outputs you want, what keybo
 | `--key` | key for the sheet, e.g. `D`, or `d` for D minor (default: guessed) |
 | `--lowest` | pitch of the lowest white key being calibrated, e.g. `C2` |
 | `--anchor` | pitch and horizontal centre of a visible key, e.g. `C4@622` for middle C at x=622 in the original image |
+| `--keyboard-band` | select which keyboard to read when several appear, e.g. `222:450` in source pixels or `30.5%:62%` in percentages of source height |
 | `--calibrate-only` | save an annotated keyboard image from a video or local screenshot before fitting centres to the bars |
 | `--strict-calibration` | stop when more than one octave placement fits and no pitch reference was supplied |
 | `--color-tracks` | export one MIDI track per bar color family and keep low-confidence notes together on an unnamed track |
@@ -144,6 +145,12 @@ To check a cropped keyboard, run calibration on the video or a screenshot. If a 
 uv run ytpiano2sheet.py screenshot.png --calibrate-only --anchor C4@622
 uv run ytpiano2sheet.py my-recording.mp4 --calibrate-only
 uv run ytpiano2sheet.py my-recording.mp4 -f mid,review -k 61 --anchor C4@1087
+```
+
+For a video with a virtual keyboard above a filmed keyboard, select the band containing the keys the bars hit. The first value is the strike line, measured from the top of the original frame. The second is the bottom edge of that keyboard. Use `--calibrate-only` to check the selected key centres on a local screenshot or video. Omit the band to use automatic calibration.
+
+```
+uv run ytpiano2sheet.py tutorial.mp4 -f mid,review --keyboard-band '30.5%:62%'
 ```
 
 ## Outputs
@@ -175,6 +182,7 @@ docker compose up -d --build
 Ouvre [la bibliothèque locale](http://127.0.0.1:8000) et connecte-toi. La commande de gestion crée `config/users.json` avec les mots de passe hachés et la clé de session. Compose monte ce fichier en lecture seule. Après une modification des comptes, recharge la configuration avec `docker compose up -d --force-recreate web`. Sur Linux, si ton identifiant ou groupe numériques diffèrent de 1000, fournis `APP_UID` et `APP_GID` à Compose lors de la construction.
 
 - **Convertir** accepte une URL YouTube ou une vidéo envoyée depuis l’appareil, jusqu’à 512 Mio. Dans **Mes conversions**, suis la réception de la vidéo, la conversion et l’ajout à la bibliothèque. Le compteur affiche le travail traité et le pourcentage quand le total est connu. Les téléchargements terminés sont réutilisés grâce à l’identifiant YouTube. Si YouTube demande une vérification, tu peux utiliser le formulaire d’envoi de fichier.
+- Si plusieurs claviers sont visibles, indique la zone à lire dans **Réglages de calibration → Bande du clavier**. Saisis la ligne d’arrivée des barres et le bas du clavier dans l’image source, par exemple `30.5%:62%`.
 - **Bibliothèque** conserve le titre de la vidéo, le MIDI et le nom de la personne qui l’a ajouté. La recherche, les compteurs d’ouverture et les favoris fonctionnent par compte. Les morceaux et l’activité de la famille sont visibles par les personnes connectées.
 - Le bouton **⋯** ouvre les détails du morceau, dont les éventuels avertissements d’octave et les réglages de **Pistes et mains**. Les choix de main s’appliquent aux MIDI téléchargés par le compte qui les a faits.
 - **Symplethesia** ouvre directement le MIDI dans le lecteur web avec le module Firefox décrit ci-dessous. Le bouton **Partager**, dans les détails du morceau, apparaît quand le navigateur et l’appareil acceptent le partage de fichiers MIDI. [Lecteur web](https://app.symplethesia.com/) · [Partage de fichiers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API)

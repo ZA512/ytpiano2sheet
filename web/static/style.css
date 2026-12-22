@@ -89,6 +89,8 @@ input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; 
 .options { border-top: 1px solid var(--line); padding-top: .75rem; }
 summary { color: var(--muted); font-size: .87rem; font-weight: 650; }
 .option-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.option-fields .keyboard-band { grid-column: 1 / -1; }
+.keyboard-band .hint { font-weight: 400; }
 .queue h2 { font-size: 1.18rem; }
 .job-list, .song-list, .activity { list-style: none; padding: 0; margin: 0; }
 .job-list li { border-top: 1px solid var(--line); margin-top: 13px; padding-top: 13px; display: grid; gap: 4px; }

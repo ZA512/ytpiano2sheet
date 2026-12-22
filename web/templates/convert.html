@@ -34,6 +34,10 @@
         <div class="option-fields">
           <label>Touche blanche la plus basse <input name="lowest" placeholder="G1" maxlength="8"></label>
           <label>Repère note et position <input name="anchor" placeholder="C4@404" maxlength="24"></label>
+          <label class="keyboard-band">Bande du clavier
+            <input name="keyboard_band" placeholder="30.5%:62%" maxlength="32" aria-describedby="band-help">
+            <span class="hint" id="band-help">Si deux claviers sont visibles, indique la ligne où tombent les barres et le bas du clavier à lire, en pixels ou en pourcentage de la hauteur.</span>
+          </label>
         </div>
       </details>
       <button type="submit" class="primary">Créer le MIDI</button>

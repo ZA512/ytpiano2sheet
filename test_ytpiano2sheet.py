@@ -125,6 +125,18 @@ def check_keyboard():
     assert_calibration_error('ambiguous black-key pattern', img)
     assert_keys(B.keyboard(img, lowest=60)[0], centers)
 
+    upper, centers = keyboard_image(36, 84)
+    lower = upper[114:] * 0.8
+    stacked = np.vstack((upper, lower)).astype(np.uint8)
+    assert B.keyboard(stacked)[1] == 246
+    keys, top = B.keyboard(stacked, band=B.keyboard_band('120:240'))
+    assert top == 120
+    assert_keys(keys, centers)
+    keys, top = B.keyboard(stacked, band=B.keyboard_band('33%:65%'))
+    assert top == 121
+    assert_keys(keys, centers)
+    assert_calibration_error('inside the 366-pixel image', stacked, band=B.keyboard_band('120:380'))
+
 
 def check_color_export(folder):
     notes = [(i / 10, i / 10 + 0.24, pitch) for i, pitch in

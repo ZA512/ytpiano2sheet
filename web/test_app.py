@@ -1,5 +1,6 @@
 """Family flow against SQLite and the real offline conversion worker."""
 
+from collections import Counter
 from contextlib import redirect_stderr
 from io import BytesIO, StringIO
 import json
@@ -13,11 +14,12 @@ import mido
 import numpy as np
 from werkzeug.security import generate_password_hash
 
-from test_ytpiano2sheet import FPS, H, W, frame
+from test_ytpiano2sheet import FPS, H, NOTES, TOP, W, frame
 from web.app import create_app
 from web.source import youtube_id
 from web.storage import SCHEMA, database, initialize
 from web.worker import acquire, process_one, youtube_failure
+from ytpiano2sheet import fold
 
 
 class FamilyAppTest(unittest.TestCase):
@@ -53,10 +55,14 @@ class FamilyAppTest(unittest.TestCase):
         self.assertTrue(writer.isOpened())
         rng = np.random.default_rng(42)
         for i in range(10 * FPS):
-            writer.write(frame(i, rng, two_colors=True))
+            original = frame(i, rng, two_colors=True)
+            stacked = np.full_like(original, 8)
+            stacked[:340] = original[TOP - 220:]
+            stacked[344:464] = original[TOP:] * 0.8
+            writer.write(stacked)
         writer.release()
         result = self.post(alice, '/convert', video=(BytesIO(video.read_bytes()), 'Étude familiale.mp4'),
-                           keys='61', colors='1')
+                           keys='61', colors='1', keyboard_band='220:340')
         self.assertEqual(result.status_code, 303)
         queued = alice.get('/jobs').get_json()[0]
         self.assertEqual([step['status'] for step in queued['steps']], ['done', 'pending', 'pending'])
@@ -66,10 +72,15 @@ class FamilyAppTest(unittest.TestCase):
             job = db.execute('SELECT * FROM jobs').fetchone()
         self.assertEqual(job['state'], 'ready', job['error'])
         self.assertEqual(job['owner'], 'alice')
+        self.assertEqual(job['keyboard_band'], '220:340')
         complete = alice.get('/jobs').get_json()[0]
         self.assertEqual([step['status'] for step in complete['steps']], ['done', 'done', 'done'])
         self.assertIsNone(complete['progress'])
         job_id = job['id']
+        midi = mido.MidiFile(self.root / 'midi' / f'{job_id}.mid')
+        expected = Counter(p for _, _, p in fold([(start, start + duration, pitch) for start, duration, pitch in NOTES], 36, 96))
+        actual = Counter(event.note for track in midi.tracks for event in track if event.type == 'note_on' and event.velocity)
+        self.assertEqual(actual, expected)
         song = f'/songs/{job_id}'
         page = bob.get('/').get_data(as_text=True)
         self.assertIn('Étude familiale', page)
@@ -160,7 +171,8 @@ class FamilyAppTest(unittest.TestCase):
         legacy = self.root / 'legacy'
         legacy.mkdir()
         with database(legacy) as db:
-            db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', ''))
+            db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', '')
+                             .replace("    keyboard_band TEXT NOT NULL DEFAULT '',\n", ''))
             db.execute("""
                 INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
                 VALUES ('song', 'alice', 'import', 'old', 'Ancien MIDI', '61', 0, 'ready')
@@ -168,8 +180,8 @@ class FamilyAppTest(unittest.TestCase):
         initialize(legacy)
         initialize(legacy)
         with database(legacy) as db:
-            song = db.execute('SELECT title, state, progress, failed_stage FROM jobs').fetchone()
-        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None))
+            song = db.execute('SELECT title, state, progress, failed_stage, keyboard_band FROM jobs').fetchone()
+        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, ''))
 
     def test_youtube_failure_categories(self):
         cases = (

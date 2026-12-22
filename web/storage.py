@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     colors INTEGER NOT NULL,
     lowest TEXT NOT NULL DEFAULT '',
     anchor TEXT NOT NULL DEFAULT '',
+    keyboard_band TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL DEFAULT 'queued',
     error TEXT,
     warning TEXT,
@@ -76,6 +77,8 @@ def initialize(root):
             db.execute('ALTER TABLE jobs ADD COLUMN progress TEXT')
         if 'failed_stage' not in columns:
             db.execute('ALTER TABLE jobs ADD COLUMN failed_stage TEXT')
+        if 'keyboard_band' not in columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN keyboard_band TEXT NOT NULL DEFAULT ''")
 
 
 def safe_title(text):

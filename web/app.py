@@ -20,7 +20,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from web.job_progress import job_view
 from web.source import VIDEO_EXTENSIONS, youtube_id
 from web.storage import data_directory, database, initialize, safe_title, song_filename
-from ytpiano2sheet import HAND_NAMES, KEYBOARDS, calibration_note, keyboard_anchor
+from ytpiano2sheet import HAND_NAMES, KEYBOARDS, calibration_note, keyboard_anchor, keyboard_band
 
 STATES = {
     'queued': 'En attente', 'downloading': 'Téléchargement', 'converting': 'Conversion',
@@ -188,6 +188,7 @@ def create_app(root=None, credentials=None):
         keys = request.form.get('keys', '61')
         lowest = request.form.get('lowest', '').strip()
         anchor = request.form.get('anchor', '').strip()
+        band = request.form.get('keyboard_band', '').strip()
         colors = request.form.get('colors') == '1'
         job_id = uuid4().hex
         folder = None
@@ -206,6 +207,11 @@ def create_app(root=None, credentials=None):
                     keyboard_anchor(anchor)
                 except ArgumentTypeError as err:
                     raise ValueError('Le repère doit avoir le format C4@404.') from err
+            if band:
+                try:
+                    keyboard_band(band)
+                except ArgumentTypeError as err:
+                    raise ValueError('Indique le haut et le bas du clavier, par exemple 222:450 ou 30.5%:62%.') from err
             if link:
                 kind, source = 'youtube', youtube_id(link)
                 title = f'Vidéo YouTube · {source}'
@@ -223,9 +229,9 @@ def create_app(root=None, credentials=None):
                     raise ValueError('Le fichier vidéo est vide.')
             with database(root) as db:
                 db.execute("""
-                    INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (job_id, session['user'], kind, source, title, keys, colors, lowest, anchor))
+                    INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (job_id, session['user'], kind, source, title, keys, colors, lowest, anchor, band))
         except ValueError as err:
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)

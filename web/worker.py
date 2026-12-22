@@ -183,9 +183,9 @@ def convert(root, job):
                      '-k', job['keys'], '-o', path, '--progress']
         if job['colors']:
             arguments.append('--color-tracks')
-        for field in ('lowest', 'anchor'):
+        for field in ('lowest', 'anchor', 'keyboard_band'):
             if job[field]:
-                arguments.extend((f'--{field}', job[field]))
+                arguments.extend(('--' + field.replace('_', '-'), job[field]))
         code, output = run_command(arguments, timeout=1800, progress=record_progress(root, job_id, 'converting'))
         files = list(Path(path).rglob('*.mid'))
         if code or len(files) != 1:
