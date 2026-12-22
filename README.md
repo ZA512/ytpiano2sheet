@@ -12,10 +12,10 @@ The web interface follows the browser's preferred supported language (English or
 
 ### Run locally with Docker Compose
 
-Clone this fork and check out the family app branch.
+Clone this fork, create a family account and start the app.
 
 ```bash
-git clone --branch codex/family-midi https://github.com/ZA512/ytpiano2sheet.git
+git clone https://github.com/ZA512/ytpiano2sheet.git
 cd ytpiano2sheet
 uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user alice
 docker compose up -d --build
@@ -25,7 +25,7 @@ Sign in at [http://127.0.0.1:8000](http://127.0.0.1:8000). Repeat the account co
 
 ### Deploy on Unraid
 
-Follow the [Unraid deployment guide](deploy/unraid/README.md) to use the published GHCR image. Configure accounts, the appdata directory and the port in `.env`. GitHub Actions tests the image before publishing it. To update an existing Unraid deployment, run these commands from its Compose directory.
+Follow the [Unraid deployment guide](deploy/unraid/README.md) to use the published GHCR image. Configure accounts, the appdata directory and the port in `.env`. GitHub Actions tests the image before publishing it. To follow releases from `main` on an existing Unraid deployment, set `YTPIANO2SHEET_IMAGE=ghcr.io/za512/ytpiano2sheet:latest` in its `.env` and run these commands from the Compose directory.
 
 ```bash
 docker compose pull

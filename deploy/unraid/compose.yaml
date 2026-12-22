@@ -1,7 +1,7 @@
 name: ytpiano2sheet
 
 x-app: &app
-  image: ${YTPIANO2SHEET_IMAGE:-ghcr.io/za512/ytpiano2sheet:codex-family-midi}
+  image: ${YTPIANO2SHEET_IMAGE:-ghcr.io/za512/ytpiano2sheet:latest}
   pull_policy: always
   user: "${APP_UID:-99}:${APP_GID:-100}"
   init: true

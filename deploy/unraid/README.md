@@ -9,7 +9,7 @@ GitHub Actions construit et teste une image Linux amd64, puis la publie dans Git
 | Tag `v…` | Le même tag sur GHCR |
 | Chaque build | `sha-` suivi du SHA complet du commit |
 
-Le fichier `.env.example` pointe sur `codex-family-midi`. Change `YTPIANO2SHEET_IMAGE` pour suivre `latest` après fusion sur `main` ou choisir un build précis.
+Le fichier `.env.example` utilise `latest` pour suivre `main`. Pour installer un build précis, indique son tag dans `YTPIANO2SHEET_IMAGE`.
 
 ## Première installation
 
@@ -20,7 +20,7 @@ install -d -m 0700 /mnt/cache/appdata/ytpiano2sheet-stack
 install -d -m 0750 -o 99 -g 100 /mnt/cache/appdata/ytpiano2sheet
 cd /mnt/cache/appdata/ytpiano2sheet-stack
 
-base=https://raw.githubusercontent.com/ZA512/ytpiano2sheet/refs/heads/codex/family-midi/deploy/unraid
+base=https://raw.githubusercontent.com/ZA512/ytpiano2sheet/refs/heads/main/deploy/unraid
 curl -fsSL "$base/compose.yaml" -o compose.yaml
 curl -fsSL "$base/.env.example" -o .env.example
 cp -n .env.example .env
@@ -47,7 +47,7 @@ Crée un compte par personne. La commande te demande le mot de passe et écrit s
 ```bash
 docker run --rm -it --user "$(id -u):$(id -g)" \
   --mount "type=bind,source=$PWD,target=/setup" \
-  ghcr.io/za512/ytpiano2sheet:codex-family-midi \
+  ghcr.io/za512/ytpiano2sheet:latest \
   python -m web.manage user matthieu --env-file /setup/.env
 
 docker compose config --quiet
@@ -59,5 +59,7 @@ Pour chaque compte suivant, répète la première commande avec son identifiant 
 Ouvre ensuite `http://IP_DE_TON_UNRAID:8000` avec le port configuré dans `.env`. Si tu utilises le module Firefox, clique une fois sur son icône depuis la bibliothèque Unraid pour autoriser cette adresse.
 
 ## Mettre à jour après un push
+
+Si ton installation suit encore `codex-family-midi`, remplace la ligne de l’image dans ton fichier `.env` par `YTPIANO2SHEET_IMAGE=ghcr.io/za512/ytpiano2sheet:latest`. Garde tes comptes et ton chemin `appdata` dans le même fichier.
 
 Attends le passage au vert du workflow **Build and publish Docker image**, puis relance `docker compose up -d --wait` dans le dossier du stack. Compose tire l’image référencée dans `.env` et utilise le répertoire `appdata` pour les données persistantes. [Politique de récupération Compose](https://docs.docker.com/reference/compose-file/services/#pull_policy)
