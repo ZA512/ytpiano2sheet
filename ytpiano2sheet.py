@@ -7,7 +7,7 @@
 
 The bars in these videos are drawn from the pianist's own MIDI, so reading them gives the notes far more exactly than transcribing the audio. Everything that differs between videos (keyboard position and size, bar speed and direction, bar widths, overlays) is measured from the video itself.
 """
-import argparse, bisect, itertools, os, re, shutil, subprocess, sys
+import argparse, bisect, itertools, json, os, re, shutil, subprocess, sys
 import cv2, mido, numpy as np
 
 NAMES = 'C C# D D# E F F# G G# A A# B'.split()
@@ -21,6 +21,8 @@ LOWEST = {52: 21, 45: 28, 36: 36, 29: 36, 22: 48, 15: 48}
 KEYBOARDS = {'88': ('A0', 'C8'), '76': ('E1', 'G7'), '73': ('E1', 'E7'), '61': ('C2', 'C7'),
              '49': ('C2', 'C6'), '37': ('C3', 'C6'), '32': ('F3', 'C6'), '25': ('C3', 'C5')}
 FORMATS = ('mid', 'musicxml', 'pdf', 'mscz', 'wav', 'm4a', 'review')
+VIDEO_FORMAT = 'bv*[height<=1080][vcodec^=avc1]/bv*[height<=1080][ext=mp4]/bv*[height<=1080]/b'
+HAND_NAMES = {'left': 'Left hand', 'right': 'Right hand'}
 CACHE = os.environ.get('YTPIANO2SHEET_CACHE') or os.path.join(os.path.expanduser('~'), '.cache', 'ytpiano2sheet')
 SF2_URL = 'https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2'
 MSCORE = [os.environ.get('MSCORE', ''), '/Applications/MuseScore 4.app/Contents/MacOS/mscore',
@@ -38,7 +40,7 @@ def fetch(src, out):
     if os.path.exists(src):
         return src, os.path.splitext(os.path.basename(src))[0]
     import yt_dlp
-    opts = {'format': 'bv*[height<=1080][vcodec^=avc1]/bv*[height<=1080][ext=mp4]/bv*[height<=1080]/b',
+    opts = {'format': VIDEO_FORMAT,
             'outtmpl': os.path.join(out, '%(title)s.%(ext)s'), 'quiet': True, 'no_warnings': True, 'noprogress': True, 'restrictfilenames': False}
     with yt_dlp.YoutubeDL(opts) as y:
         info = y.extract_info(src)
@@ -279,13 +281,16 @@ def bar_speed(cap, fps, ys, bg, seconds=20):
     return v
 
 
-def read_roll(cap, ys, bg, v, top):
+def read_roll(cap, ys, bg, v, top, *, color=False):
     """Piano roll of the bars at the keyboard line: roll[T] is what reaches the keys at frame T + t0. Every row sees each bar at a different frame; shifted back by the travel time, the rows agree on bars and disagree on everything else (particles, sparks, flares), so their median keeps the bars."""
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
     shift = np.round((top - ys) / v).astype(int)               # frames from passing row y to reaching the keys
     s0, s1 = shift.min(), shift.max(); B = s1 - s0 + 1; n = len(ys)
     buf = np.zeros((B, n, bg.shape[1]), np.uint8); got = np.zeros((B, n), bool); seen = np.zeros((B, n), bool)
     roll = np.zeros((total + B, bg.shape[1]), np.uint8); rows_i = np.arange(n)
+    if color:
+        from color_tracks import ColorRoll
+        colors = ColorRoll(len(roll), n, roll.shape[1])
 
     def emit(T):
         k = (T - s0) % B
@@ -300,12 +305,16 @@ def read_roll(cap, ys, bg, v, top):
         k = (f + shift - s0) % B
         sig = np.clip(value(frame[ys]).astype(int) - bg, 0, 255)
         seen[k, rows_i] = True
-        if not lit_up(sig): buf[k, rows_i] = sig; got[k, rows_i] = True  # card frames are left to the other rows
+        if not lit_up(sig):
+            buf[k, rows_i] = sig; got[k, rows_i] = True  # card frames are left to the other rows
+            if color:
+                colors.sample(frame, ys, sig, f + shift - s0)
         emit(f + s0)                                           # the last row for this keyboard frame just arrived
         f += 1
         if f % 600 == 0: log(f'  read {f}/{total} frames')
     for T in range(f + s0, f + s1): emit(T)
-    return roll[:f + B - 1], s0
+    result = (roll[:f + B - 1], s0)
+    return (*result, colors) if color else result
 
 
 def otsu(vals):
@@ -429,16 +438,41 @@ def bars_to_notes(roll, keys, fps, th=None):
     return sorted(notes)
 
 
-def write_midi(notes, path, velocity=80):
-    """notes: (start s, end s, midi)"""
+def add_midi_events(track, notes, velocity, channel=0):
     ev = []
     for s, e, p in notes:
-        ev += [(s, 1, mido.Message('note_on', note=p, velocity=velocity)), (e, 0, mido.Message('note_off', note=p, velocity=0))]
+        ev += [(s, 1, mido.Message('note_on', channel=channel, note=p, velocity=velocity)),
+               (e, 0, mido.Message('note_off', channel=channel, note=p, velocity=0))]
     ev.sort(key=lambda x: (x[0], x[1]))
-    out = mido.MidiFile(ticks_per_beat=480); tr = mido.MidiTrack(); out.tracks.append(tr)
-    tr.append(mido.MetaMessage('set_tempo', tempo=500000)); last = 0  # 960 ticks per second
+    last = 0  # 960 ticks per second
     for t, _, msg in ev:
-        tick = int(round(max(t, 0) * 960)); tr.append(msg.copy(time=tick - last)); last = tick
+        tick = int(round(max(t, 0) * 960)); track.append(msg.copy(time=tick - last)); last = tick
+
+
+def write_midi(notes, path, velocity=80, *, families=None):
+    """Write the legacy track or one track per color family plus an unassigned track."""
+    out = mido.MidiFile(ticks_per_beat=480)
+    conductor = out.add_track()
+    conductor.append(mido.MetaMessage('set_tempo', tempo=500000))
+    if families is None:
+        add_midi_events(conductor, notes, velocity)
+    else:
+        groups = {}
+        for s, e, p, color in notes:
+            groups.setdefault(color, []).append((s, e, p))
+        ordered = sorted(groups, key=lambda group: families[group]['position'] if group is not None else float('inf'))
+        channels = (channel for channel in range(16) if channel != 9)
+        info = []
+        for group, channel in zip(ordered, channels, strict=False):
+            family = families[group] if group is not None else {'color': None, 'hand': ''}
+            track = out.add_track(HAND_NAMES.get(family['hand']))
+            add_midi_events(track, groups[group], velocity, channel)
+            info.append({'track': len(out.tracks) - 1, 'color': family['color'], 'hand': family['hand']})
+        if len(info) != len(groups):
+            raise ValueError('too many color tracks for separate MIDI channels')
+        with open(os.path.splitext(path)[0] + '.tracks.json', 'w', encoding='utf-8') as sidecar:
+            json.dump(info, sidecar, indent=2)
+        log(f'MIDI: {len(info)} note track(s), {len(groups.get(None, []))} notes without a color assignment')
     out.save(path)
 
 
@@ -480,14 +514,18 @@ def keyboard_anchor(text):
 
 def fold(notes, lo, hi):
     """Move notes outside lo..hi by whole octaves until they fit (same note name, so the harmony stays); a note landing on the same key while it is already down merges into it."""
-    moved = [[s, e, p + 12 * max(0, -((p - lo) // 12)) - 12 * max(0, -((hi - p) // 12))] for s, e, p in notes]
+    moved = [[s, e, p + 12 * max(0, -((p - lo) // 12)) - 12 * max(0, -((hi - p) // 12)), *attributes]
+             for s, e, p, *attributes in notes]
     moved.sort(key=lambda n: (n[2], n[0])); out = []
     for n in moved:
-        if out and out[-1][2] == n[2] and n[0] <= out[-1][1]: out[-1][1] = max(out[-1][1], n[1])
+        if out and out[-1][2] == n[2] and n[0] <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], n[1])
+            if len(n) == 4 and out[-1][3] != n[3]:
+                out[-1][3] = None  # a folded collision has no single source color
         else: out.append(n)
-    log(f'keyboard {name(lo)}-{name(hi)}: {sum(not lo <= p <= hi for _, _, p in notes)} notes moved by octaves, '
+    log(f'keyboard {name(lo)}-{name(hi)}: {sum(not lo <= p <= hi for _, _, p, *_ in notes)} notes moved by octaves, '
         f'{len(notes) - len(out)} merged into a note already sounding')
-    return sorted(tuple(n) for n in out)
+    return sorted((tuple(n) for n in out), key=lambda n: n[:3])
 
 
 def find_mscore():
@@ -612,6 +650,7 @@ def main():
     ap.add_argument('--anchor', type=keyboard_anchor, help='labelled key centre as NOTE@X, e.g. C4@622 (source pixels from the left)')
     ap.add_argument('--calibrate-only', action='store_true', help='diagnose the keyboard from a video or image without reading the bars')
     ap.add_argument('--strict-calibration', action='store_true', help='require a note reference if the keyboard could fit at several octaves')
+    ap.add_argument('--color-tracks', action='store_true', help='export one MIDI track per bar color family')
     ap.add_argument('--meter', help='meter for the sheet: 3 or 4 (quarters per bar), or 6/8, 9/8, 12/8 (default: guessed, 3 or 4)')
     ap.add_argument('--key', help='key for the sheet, e.g. D, or d for D minor (default: guessed)')
     ap.add_argument('--start', type=float, default=0, help='skip the first SECONDS of the video (an intro, logo or title card)')
@@ -688,7 +727,8 @@ def main():
         v = bar_speed(cap, fps, ys, bg)
     except AssertionError as err:
         sys.exit(str(err))
-    roll, t0 = read_roll(cap, ys, bg, v, top)
+    with_colors = a.color_tracks and 'mid' in formats
+    roll, t0, *color_data = read_roll(cap, ys, bg, v, top, color=with_colors)
     cap.release()
     cut = max(0, int(a.start * fps) - t0); roll, t0 = roll[cut:], t0 + cut
     if a.end: roll = roll[:max(1, int(a.end * fps) - t0)]
@@ -698,11 +738,22 @@ def main():
     frames = bars_to_notes(roll, keys, fps, a.threshold)
     if not frames: sys.exit('found the keyboard but no bars reaching it: no notes to write')
     notes = [((s + t0) / fps, (e + t0) / fps, p) for s, e, p in frames]
+    families = None
+    if with_colors:
+        from color_tracks import color_families
+        hues = list(color_data[0].note_hues(frames, keys, cut))
+        groups, families = color_families(hues, notes)
+        midi_notes = [(*note, group) for note, group in zip(notes, groups, strict=True)]
+    else:
+        midi_notes = notes
     if (lo, hi) != (21, 108) or not all(lo <= p <= hi for _, _, p in notes):
-        notes = fold(notes, lo, hi)
+        midi_notes = fold(midi_notes, lo, hi)
+        notes = [note[:3] for note in midi_notes] if with_colors else midi_notes
     written = []
     if 'mid' in formats:
-        write_midi(notes, stem + '.mid'); written.append(stem + '.mid')
+        write_midi(midi_notes, stem + '.mid', families=families); written.append(stem + '.mid')
+        if with_colors:
+            written.append(stem + '.tracks.json')
     if 'review' in formats:
         review(roll, frames, keys, fps, t0, os.path.join(folder, 'review')); written.append(os.path.join(folder, 'review/'))
     if {'musicxml', 'pdf', 'mscz'} & formats:

@@ -4,10 +4,12 @@
 # dependencies = ["numpy", "opencv-python-headless", "mido"]
 # ///
 """Self-test: draw a falling-bars video with known notes, read it back, compare. Also checks the keyboard fold."""
-import os, sys, tempfile
-import cv2, numpy as np
+import json, os, sys, tempfile
+from collections import Counter
+import cv2, mido, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ytpiano2sheet as B
+from color_tracks import color_families
 
 W, H, FPS, V, TOP = 1280, 720, 30, 5.0, 600          # frame size, fps, bar speed px/frame, keyboard top row
 WW = W / 52                                           # white key width; 88 keys, A0 at the left edge
@@ -123,10 +125,44 @@ def check_keyboard():
     assert_keys(B.keyboard(img, lowest=60)[0], centers)
 
 
+def check_color_export(folder):
+    notes = [(i / 10, i / 10 + 0.24, pitch) for i, pitch in
+             enumerate((40, 42, 44, 58, 60, 63, 76, 80, 83, 87))]
+    groups, families = color_families([104, 109, 112, 175, 2, 4, 43, 48, 47, None], notes)
+    assert len(set(groups)) == 4 and len(set(groups[:3])) == 1 and len(set(groups[3:6])) == 1
+    assert [families[group]['hand'] for group in (groups[0], groups[3], groups[6])] == ['left', '', 'right']
+    assert groups[-1] is None
+
+    plain = os.path.join(folder, 'plain.mid')
+    colored = os.path.join(folder, 'colored.mid')
+    B.write_midi(notes, plain)
+    B.write_midi([(*note, group) for note, group in zip(notes, groups, strict=True)], colored, families=families)
+
+    def events(path):
+        counts = Counter()
+        for track in mido.MidiFile(path).tracks:
+            tick = 0
+            for event in track:
+                tick += event.time
+                if event.type in ('note_on', 'note_off'):
+                    counts[tick, event.type, event.note, event.velocity] += 1
+        return counts
+
+    assert events(plain) == events(colored)
+    midi = mido.MidiFile(colored)
+    assert [track.name for track in midi.tracks] == ['', 'Left hand', '', 'Right hand', '']
+    assert len({event.channel for track in midi.tracks for event in track if event.type == 'note_on'}) == 4
+    with open(os.path.join(folder, 'colored.tracks.json'), encoding='utf-8') as file:
+        info = json.load(file)
+    assert [track['track'] for track in info] == [1, 2, 3, 4] and info[-1]['color'] is None
+    assert B.fold([(0, 1, 24, 10), (0.5, 2, 36, 20)], 36, 96) == [(0, 2, 36, None)]
+
+
 def main():
     check_keyboard()
     rng = np.random.default_rng(0)
     with tempfile.TemporaryDirectory() as tmp:
+        check_color_export(tmp)
         path = os.path.join(tmp, 'synthetic.mp4')
         out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, H))
         for f in range(int(10 * FPS)): out.write(frame(f, rng))
@@ -142,8 +178,11 @@ def main():
         assert abs(v - V) < 0.05, f'bar speed {v}'
         v2 = B.bar_speed(cap, FPS, ys, bg, seconds=8.35)   # 250 frames, not a multiple of 3: once biased every lag by a frame
         assert abs(v2 - V) < 0.05, f'bar speed {v2} on a 250-frame window'
-        roll, t0 = B.read_roll(cap, ys, bg, v, top)
-        got = [((s + t0) / FPS, (e + t0) / FPS, p) for s, e, p in B.bars_to_notes(roll, keys, FPS)]
+        roll, t0, colors = B.read_roll(cap, ys, bg, v, top, color=True)
+        detected = B.bars_to_notes(roll, keys, FPS)
+        got = [((s + t0) / FPS, (e + t0) / FPS, p) for s, e, p in detected]
+        hues = [hue for hue in colors.note_hues(detected, keys, 0) if hue is not None]
+        assert len(hues) >= len(got) - 2 and max(hues) - min(hues) <= 5, hues
     # Onsets are measured at the keyboard band's top, a fixed few frames from TOP: take the best common offset
     want = sorted((s, s + d, p) for s, d, p in NOTES)
     def match(off):

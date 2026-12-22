@@ -125,6 +125,7 @@ Run in a terminal without options and it asks which outputs you want, what keybo
 | `--anchor` | pitch and horizontal centre of a visible key, e.g. `C4@622` for middle C at x=622 in the original image |
 | `--calibrate-only` | save an annotated keyboard image from a video or local screenshot before fitting centres to the bars |
 | `--strict-calibration` | stop when more than one octave placement fits and no pitch reference was supplied |
+| `--color-tracks` | export one MIDI track per bar color family and keep low-confidence notes together on an unnamed track |
 | `--start`, `--end` | only read the video between these times in seconds (title cards and end screens are usually skipped on their own) |
 | `--threshold` | brightness a bar must reach, when some bars are drawn darker than the measured threshold and get missed |
 
@@ -150,6 +151,7 @@ uv run ytpiano2sheet.py my-recording.mp4 -f mid,review -k 61 --anchor C4@1087
 Files are named after the video title, in `out/<title>/`:
 
 - `.mid`: the notes as played (key-press lengths, velocity 80, no pedal).
+- With `--color-tracks`, the MIDI uses separate piano channels. The lowest and highest color families get `Left hand` and `Right hand` names when their pitch ranges are distinct. A companion `.tracks.json` records each track's suggested color and hand. The names are editable hints.
 - `.musicxml`, `.mscz`, `.pdf`: two-staff piano score with key signature, meter, tempo and bar lines.
 - `.wav`, `.m4a`: the notes rendered with the soundfont. The bars show key presses, not the sustain pedal, so for listening each note rings until the next note in the same hand (at most 2 s).
 - `review/`: images of the bar roll with every detected note boxed and labelled, 8 seconds each, plus keyboard images before and after the key centres are fitted to the bars. With `--calibrate-only`, the before image is saved directly in the song folder.
