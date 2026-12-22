@@ -117,6 +117,41 @@ class FamilyAppTest(unittest.TestCase):
         self.sign_in('alice')
         self.sign_in('bob')
 
+    def test_password_minimum_can_be_configured_for_account_setup(self):
+        path = self.root / '.env'
+        setting = 'YTPIANO2SHEET_MIN_PASSWORD_LENGTH'
+        with patch.dict(os.environ):
+            os.environ.pop(setting, None)
+            with patch('web.manage.getpass', return_value='tulipe'):
+                with self.assertRaisesRegex(SystemExit, 'au moins 12 caractères'):
+                    add_user('alice', env_file=path)
+            self.assertFalse(path.exists())
+
+        path.write_text(f'{setting}=6\n', encoding='utf-8')
+        with patch.dict(os.environ, {setting: '12'}):
+            with patch('web.manage.getpass', return_value='court'):
+                with self.assertRaisesRegex(SystemExit, 'au moins 6 caractères'):
+                    add_user('alice', env_file=path)
+            with patch('web.manage.getpass', return_value='tulipe'), redirect_stdout(StringIO()):
+                add_user('alice', env_file=path)
+
+        settings = dotenv_values(path, interpolate=False)
+        self.assertEqual(settings[setting], '6')
+        app = create_app(self.root, json.loads(settings['YTPIANO2SHEET_AUTH_JSON']))
+        client = app.test_client()
+        client.get('/login')
+        self.assertEqual(self.post(client, '/login', username='alice', password='tulipe').status_code, 303)
+
+        with patch.dict(os.environ, {setting: '6'}):
+            with patch('web.manage.getpass', return_value='tulipe'), redirect_stdout(StringIO()):
+                add_user('bob', env_file=self.root / 'temporary.env')
+
+        with patch('web.manage.getpass') as prompt:
+            path.write_text(f'{setting}=0\n', encoding='utf-8')
+            with self.assertRaisesRegex(SystemExit, f'{setting} doit être un entier'):
+                add_user('alice', env_file=path)
+            prompt.assert_not_called()
+
     def test_upload_and_family_library(self):
         alice = self.sign_in('alice')
         bob = self.sign_in('bob')

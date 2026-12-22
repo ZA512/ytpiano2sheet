@@ -44,6 +44,8 @@ unset PIANO_GHCR_TOKEN
 
 Crée un compte par personne. La commande te demande le mot de passe et écrit son hachage dans `.env`. Elle préserve les autres comptes et la clé de session lors des ajouts suivants.
 
+La longueur minimale par défaut est de 12 caractères. Pour la modifier, ajoute par exemple `YTPIANO2SHEET_MIN_PASSWORD_LENGTH=6` à ton `.env` avant de lancer la commande de gestion. Les valeurs de 1 à 1024 sont acceptées. Le réglage s’applique à la création des comptes et aux changements de mot de passe.
+
 ```bash
 docker run --rm -it --user "$(id -u):$(id -g)" \
   --mount "type=bind,source=$PWD,target=/setup" \
@@ -55,6 +57,8 @@ docker compose up -d --wait
 ```
 
 Pour chaque compte suivant, répète la première commande avec son identifiant et applique la nouvelle configuration avec `docker compose up -d --wait web`. Conserve les apostrophes autour du JSON dans `.env`. Elles préservent les caractères `$` des hachages. [Syntaxe des fichiers .env dans Compose](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/#env-file-syntax)
+
+Si tu génères la ligne des comptes dans un conteneur temporaire avant de la coller dans l’éditeur `.env` de Compose Manager, passe la même valeur à ce conteneur avec `-e YTPIANO2SHEET_MIN_PASSWORD_LENGTH=6` dans la commande `docker run`, avant le nom de l’image.
 
 Ouvre ensuite `http://IP_DE_TON_UNRAID:8000` avec le port configuré dans `.env`. Si tu utilises le module Firefox, clique une fois sur son icône depuis la bibliothèque Unraid pour autoriser cette adresse.
 
