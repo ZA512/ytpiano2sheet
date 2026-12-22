@@ -6,7 +6,7 @@
     <h1>Bibliothèque</h1>
     {% if songs %}<a class="primary" href="{{ url_for('conversion') }}">+ Convertir une vidéo</a>{% endif %}
   </div>
-  <section aria-label="Morceaux MIDI" data-library-list data-username="{{ username }}">
+  <section aria-label="Morceaux MIDI" data-library-list data-username="{{ username }}" data-symplethesia-bridge="1">
     <div class="toolbar" {% if not songs %}hidden{% endif %}>
       <label class="search"><span class="sr-only">Rechercher un morceau</span>
         <input data-search type="search" placeholder="Rechercher un morceau…" autocomplete="off">
@@ -56,8 +56,9 @@
                   <span class="download-icon" aria-hidden="true"></span>
                 </button>
               </form>
-              <a class="quiet player-link" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer"
-                 data-player title="Télécharge le fichier et ouvre le lecteur pour l’importer">Symplethesia <span aria-hidden="true">↗</span></a>
+              <button class="quiet player-link" type="button" data-player title="Ouvrir ce MIDI dans Symplethesia">
+                Symplethesia <span aria-hidden="true">↗</span>
+              </button>
             </div>
           </div>
           <p class="hint action-status" data-action-status aria-live="polite" hidden></p>

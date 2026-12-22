@@ -177,7 +177,7 @@ Ouvre [la bibliothèque locale](http://127.0.0.1:8000) et connecte-toi. La comma
 - **Convertir** accepte une URL YouTube ou une vidéo envoyée depuis l’appareil, jusqu’à 512 Mio. Dans **Mes conversions**, suis la réception de la vidéo, la conversion et l’ajout à la bibliothèque. Le compteur affiche le travail traité et le pourcentage quand le total est connu. Les téléchargements terminés sont réutilisés grâce à l’identifiant YouTube. Si YouTube demande une vérification, tu peux utiliser le formulaire d’envoi de fichier.
 - **Bibliothèque** conserve le titre de la vidéo, le MIDI et le nom de la personne qui l’a ajouté. La recherche, les compteurs d’ouverture et les favoris fonctionnent par compte. Les morceaux et l’activité de la famille sont visibles par les personnes connectées.
 - Le bouton **⋯** ouvre les détails du morceau, dont les éventuels avertissements d’octave et les réglages de **Pistes et mains**. Les choix de main s’appliquent aux MIDI téléchargés par le compte qui les a faits.
-- **Symplethesia** télécharge le MIDI et ouvre le lecteur web pour y importer le fichier. Le bouton **Partager** apparaît quand le navigateur et l’appareil acceptent le partage de fichiers MIDI. Le choix de l’application dépend de l’appareil. [Lecteur web](https://app.symplethesia.com/) · [Partage de fichiers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API)
+- **Symplethesia** ouvre directement le MIDI dans le lecteur web avec le module Firefox décrit ci-dessous. Le bouton **Partager**, dans les détails du morceau, apparaît quand le navigateur et l’appareil acceptent le partage de fichiers MIDI. [Lecteur web](https://app.symplethesia.com/) · [Partage de fichiers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API)
 
 Le volume Compose `library` contient la base SQLite, les MIDI et le cache vidéo. Pour ajouter des MIDI existants, monte leur dossier en lecture seule le temps de l’import.
 
@@ -189,6 +189,15 @@ docker compose run --rm --no-deps -v "/chemin/vers/mes-midi:/import:ro" worker \
 Pour les téléphones et les autres ordinateurs, configure une adresse HTTPS sur ton réseau avec un proxy vers le port 8000, puis définis `YTPIANO2SHEET_HTTPS=1` pour activer les cookies sécurisés. `YTPIANO2SHEET_BIND` et `YTPIANO2SHEET_PORT` permettent de modifier l’écoute du port côté hôte.
 
 Si une conversion YouTube échoue, consulte son état dans **Mes conversions**. Pour voir le message de `yt-dlp` associé à l’identifiant de la vidéo, utilise `docker compose logs --tail=50 worker` après l’échec.
+
+### Lecture directe dans Symplethesia sur Firefox
+
+1. Dans Firefox sur ordinateur, ouvre `about:debugging#/runtime/this-firefox`.
+2. Choisis **Charger un module complémentaire temporaire** et sélectionne [le manifeste du module](firefox-extension/manifest.json) dans le dépôt.
+3. Recharge la bibliothèque. Si elle est hébergée à une adresse autre que `http://localhost` ou `http://127.0.0.1`, clique sur l’icône du module depuis la bibliothèque et autorise cette adresse.
+4. Clique sur **Symplethesia** à côté d’un morceau. Le module transmet le MIDI dans l’onglet du lecteur et tente de lancer la lecture. Si Firefox attend un geste pour activer le son, le morceau est prêt à jouer. Pour le départ en un clic, tu peux autoriser la lecture automatique pour le seul site `app.symplethesia.com`. [Réglage par site dans Firefox](https://support.mozilla.org/fr/kb/autoriser-bloquer-lecture-automatique-medias)
+
+Le module utilise l’assistant d’import de Symplethesia. Les choix de pistes par défaut de cet assistant s’appliquent. L’installation temporaire dure jusqu’au prochain redémarrage de Firefox. Pour une installation permanente dans Firefox standard, Mozilla doit signer le module. [Installation temporaire](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) · [Signature](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
 
 ## Tests
 

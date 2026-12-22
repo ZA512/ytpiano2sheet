@@ -138,6 +138,65 @@ if (library && library.querySelector("[data-search]")) {
     return new File([await response.blob()], entry.dataset.filename, { type: "audio/midi" });
   }
 
+  async function markOpened(entry) {
+    const response = await fetch(entry.dataset.opened, { method: "POST", headers: { "X-CSRF-Token": csrf } });
+    if (response.ok && !response.redirected) recordOpen(entry);
+  }
+
+  function toBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.addEventListener("load", () => resolve(reader.result.split(",", 2)[1]));
+      reader.addEventListener("error", () => reject(new Error("Le MIDI n’a pas pu être lu.")));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  let nextPlaybackRequest = 0;
+  function launchPlayer(midi) {
+    const request = String(++nextPlaybackRequest);
+    return new Promise((resolve, reject) => {
+      function finish(error, result) {
+        window.clearTimeout(timer);
+        window.removeEventListener("message", receive);
+        if (error) reject(new Error(error));
+        else resolve(result);
+      }
+      function receive({ source, origin, data }) {
+        if (source !== window || origin !== location.origin ||
+            data?.type !== "piano-family:symplethesia:result" || data.request !== request) return;
+        const result = data.result;
+        finish(result?.ok ? null : result?.error || "Symplethesia n’a pas confirmé l’ouverture.", result);
+      }
+      const timer = window.setTimeout(() => finish("Symplethesia ne répond pas."), 55000);
+      window.addEventListener("message", receive);
+      window.postMessage({ type: "piano-family:symplethesia:play", request, midi }, location.origin);
+    });
+  }
+
+  async function playInSymplethesia(entry, button) {
+    if (library.dataset.symplethesiaReady !== "1") {
+      status(entry, "Active le module Piano en famille dans Firefox pour ouvrir ce morceau.");
+      return;
+    }
+    button.disabled = true;
+    status(entry, "Ouverture dans Symplethesia…");
+    try {
+      const file = await getMidi(entry, true);
+      const result = await launchPlayer({ title: entry.dataset.title, filename: file.name, base64: await toBase64(file) });
+      status(entry, result.playing ? "" : "Morceau ouvert. Appuie sur Lecture dans l’onglet Symplethesia.");
+      try {
+        await markOpened(entry);
+      } catch {
+        // A failure to update the counter must not hide a successful import.
+      }
+    } catch (error) {
+      status(entry, error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function downloadMidi(file) {
     const url = URL.createObjectURL(file);
     const link = document.createElement("a");
@@ -195,9 +254,8 @@ if (library && library.querySelector("[data-search]")) {
       await download(entry);
       button.disabled = false;
     });
-    entry.querySelector("[data-player]").addEventListener("click", () => {
-      download(entry, "Dans Symplethesia, importe le fichier MIDI téléchargé.");
-    });
+    const player = entry.querySelector("[data-player]");
+    player.addEventListener("click", () => playInSymplethesia(entry, player));
 
     const share = entry.querySelector("[data-share]");
     if (!shareSupported) continue;
@@ -218,8 +276,7 @@ if (library && library.querySelector("[data-search]")) {
           await download(entry, "Le fichier est téléchargé. Tu peux l’ouvrir depuis tes fichiers.");
           return;
         }
-        const response = await fetch(entry.dataset.opened, { method: "POST", headers: { "X-CSRF-Token": csrf } });
-        if (response.ok && !response.redirected) recordOpen(entry);
+        await markOpened(entry);
         status(entry, "");
       } catch (error) {
         status(entry, "Impossible de préparer le partage.");
