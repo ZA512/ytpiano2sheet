@@ -31,8 +31,12 @@ MAX_UPLOAD_MIB = 512
 
 def create_app(root=None, credentials=None):
     if credentials is None:
-        path = Path(os.environ.get('YTPIANO2SHEET_USERS', 'config/users.json'))
-        credentials = json.loads(path.read_text(encoding='utf-8'))
+        auth_json = os.environ.get('YTPIANO2SHEET_AUTH_JSON')
+        if auth_json:
+            credentials = json.loads(auth_json)
+        else:
+            path = Path(os.environ.get('YTPIANO2SHEET_USERS', 'config/users.json'))
+            credentials = json.loads(path.read_text(encoding='utf-8'))
     users = credentials['users']
     if not users or any(not isinstance(value, str) or not value.startswith('scrypt:') for value in users.values()):
         raise ValueError('Définis au moins un compte avec la commande web.manage user.')

@@ -171,6 +171,8 @@ With `-k 61` (or any size or range), notes outside your keyboard move up or down
 
 ## Bibliothèque familiale avec Docker
 
+Pour Unraid, le [guide de déploiement](deploy/unraid/README.md) fournit le fichier Compose qui récupère les images construites par GitHub et le modèle `.env` pour les comptes et les réglages.
+
 L’interface web est indépendante de la ligne de commande. Crée un compte par personne, puis démarre la bibliothèque et son service de conversion.
 
 ```bash

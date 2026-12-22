@@ -1,0 +1,40 @@
+name: ytpiano2sheet
+
+x-app: &app
+  image: ${YTPIANO2SHEET_IMAGE:-ghcr.io/za512/ytpiano2sheet:codex-family-midi}
+  pull_policy: always
+  user: "${APP_UID:-99}:${APP_GID:-100}"
+  init: true
+  restart: unless-stopped
+  environment: &app-environment
+    HOME: /data
+    YTPIANO2SHEET_DATA: /data
+  volumes:
+    - type: bind
+      source: ${YTPIANO2SHEET_DATA_DIR:?Set the local Unraid appdata directory in .env}
+      target: /data
+      bind:
+        create_host_path: false
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  web:
+    <<: *app
+    environment:
+      <<: *app-environment
+      YTPIANO2SHEET_AUTH_JSON: ${YTPIANO2SHEET_AUTH_JSON:?Create the accounts in .env with web.manage user}
+      YTPIANO2SHEET_HTTPS: ${YTPIANO2SHEET_HTTPS:-0}
+    ports:
+      - "${YTPIANO2SHEET_BIND:-0.0.0.0}:${YTPIANO2SHEET_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+  worker:
+    <<: *app
+    command: ["python", "-m", "web.worker"]
+    depends_on:
+      web:
+        condition: service_healthy

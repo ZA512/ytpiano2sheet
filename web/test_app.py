@@ -1,21 +1,24 @@
 """Family flow against SQLite and the real offline conversion worker."""
 
 from collections import Counter
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import cv2
+from dotenv import dotenv_values
 import mido
 import numpy as np
 from werkzeug.security import generate_password_hash
 
 from test_ytpiano2sheet import FPS, H, NOTES, TOP, W, frame
 from web.app import create_app
+from web.manage import add_user
 from web.source import youtube_id
 from web.storage import SCHEMA, database, initialize
 from web.worker import acquire, process_one, youtube_failure
@@ -45,6 +48,27 @@ class FamilyAppTest(unittest.TestCase):
         with client.session_transaction() as session:
             token = session['csrf']
         return client.post(endpoint, data={'csrf': token, **data})
+
+    def test_dotenv_accounts_keep_existing_settings_and_log_in(self):
+        path = self.root / '.env'
+        path.write_text("YTPIANO2SHEET_PORT=8090\nKEEP='literal-$value'\n", encoding='utf-8')
+        with patch('web.manage.getpass', return_value='phrase de test familiale'), redirect_stdout(StringIO()):
+            add_user('alice', env_file=path)
+            first = json.loads(dotenv_values(path, interpolate=False)['YTPIANO2SHEET_AUTH_JSON'])
+            add_user('bob', env_file=path)
+        settings = dotenv_values(path, interpolate=False)
+        auth = settings['YTPIANO2SHEET_AUTH_JSON']
+        accounts = json.loads(auth)
+        self.assertEqual(settings['YTPIANO2SHEET_PORT'], '8090')
+        self.assertEqual(settings['KEEP'], 'literal-$value')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(accounts['session_key'], first['session_key'])
+        self.assertEqual(accounts['users']['alice'], first['users']['alice'])
+        self.assertNotIn('phrase de test familiale', path.read_text())
+        with patch.dict(os.environ, {'YTPIANO2SHEET_AUTH_JSON': auth}):
+            self.app = create_app(self.root)
+        self.sign_in('alice')
+        self.sign_in('bob')
 
     def test_upload_and_family_library(self):
         alice = self.sign_in('alice')
