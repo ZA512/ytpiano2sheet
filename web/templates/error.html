@@ -1,8 +1,8 @@
 {% extends 'base.html' %}
-{% block title %}{{ title }} · Piano en famille{% endblock %}
+{% block title %}{{ t(title) }} · {{ t('Piano en famille') }}{% endblock %}
 {% block content %}
 <div class="panel empty">
-  <h1>{{ title }}</h1><p>{{ message }}</p>
-  <a class="primary" href="{{ url_for('library') if username else url_for('login') }}">Retour</a>
+  <h1>{{ t(title) }}</h1><p>{{ t(message) }}</p>
+  <a class="primary" href="{{ url_for('library') if username else url_for('login') }}">{{ t('Retour') }}</a>
 </div>
 {% endblock %}

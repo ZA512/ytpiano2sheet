@@ -1,14 +1,65 @@
 # ytpiano2sheet: piano tutorial video to MIDI and sheet music
 
-A [Claude Code](https://claude.com/claude-code) skill that turns a falling-notes piano tutorial video (the Synthesia style that is everywhere on YouTube) into a MIDI file, PDF sheet music, MusicXML, a MuseScore score and audio, so you can practise the piece from a score instead of pausing a video. Give Claude a link, say which outputs you want and what keyboard you play, and it transcribes the video, checks its own work, and reports. When a video's style trips up the reader, Claude explains what went wrong and, with your permission, patches the code for it.
-
-It works as a Synthesia to MIDI converter and a YouTube piano tutorial to sheet music converter, from a link or a video file, and runs without Claude too, as a plain command-line tool. Free and open source.
+Convert a falling-note piano tutorial video to MIDI. This fork adds a shared [family MIDI library](#family-midi-library) with a web interface in English and French. The original [command-line tool](#command-line-without-claude) and [Claude Code skill](#install-the-skill) also export sheet music, MusicXML, MuseScore scores and audio.
 
 > **For personal practice only.** The music in these videos belongs to its composers, arrangers and the creators of the videos. Use what this tool writes to learn a piece yourself; do not share, upload or sell it. See [Personal use and legal notes](#personal-use-and-legal-notes).
 
+## Family MIDI library
+
+Use a YouTube link or upload a video file to convert it to MIDI. Everyone with an account can search and download the family's songs. Each account keeps its own favorites, open counts and hand assignments.
+
+The web interface follows the browser's preferred supported language (English or French, including regional variants such as `en-GB` and `fr-CA`). French is used when the browser sends no supported language. To switch, change the language order in your browser and reload the page.
+
+### Run locally with Docker Compose
+
+Clone this fork and check out the family app branch.
+
+```bash
+git clone --branch codex/family-midi https://github.com/ZA512/ytpiano2sheet.git
+cd ytpiano2sheet
+uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user alice
+docker compose up -d --build
+```
+
+Sign in at [http://127.0.0.1:8000](http://127.0.0.1:8000). Repeat the account command for each family member. It stores password hashes and a session key in `config/users.json`, which Compose mounts read-only. After editing accounts, run `docker compose up -d --force-recreate web`. The `library` volume holds the SQLite database, MIDI files and video cache.
+
+### Deploy on Unraid
+
+Follow the [Unraid deployment guide](deploy/unraid/README.md) to use the published GHCR image. Configure accounts, the appdata directory and the port in `.env`. GitHub Actions tests the image before publishing it. To update an existing Unraid deployment, run these commands from its Compose directory.
+
+```bash
+docker compose pull
+docker compose up -d --wait
+```
+
+### Convert and play
+
+- **Convert** accepts a YouTube link or an upload of up to 512 MiB. **My conversions** shows video reception, conversion progress and publishing. If YouTube declines the request, use the upload form with a video file you already have permission to use. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics.
+- If the video shows two keyboards, set **Calibration settings → Keyboard band** to the strike line and the bottom edge of the keyboard to read. For example, `30.5%:62%` measures both positions from the top of the original frame.
+- Use **⋯** next to a song to check octave warnings, assign each color track to a hand or share the MIDI on devices that support file sharing. Hand assignments affect the MIDI opened or downloaded by the account that saved them.
+- Use the **Symplethesia** button to send a MIDI directly to the player in desktop Firefox with the extension below.
+
+To import existing MIDI files, mount their directory read-only for a one-time import.
+
+```bash
+docker compose run --rm --no-deps -v "/path/to/midi:/import:ro" worker \
+  python -m web.manage import /import --owner alice
+```
+
+For local builds on Linux, set `APP_UID` and `APP_GID` before building if your account uses numeric IDs other than 1000. `YTPIANO2SHEET_BIND` and `YTPIANO2SHEET_PORT` control where the service listens on the host. If you serve it over HTTPS through a reverse proxy, set `YTPIANO2SHEET_HTTPS=1` for secure session cookies.
+
+### Play directly in Symplethesia with Firefox
+
+1. Open `about:debugging#/runtime/this-firefox` in desktop Firefox.
+2. Select **Load Temporary Add-on** and open the [extension manifest](firefox-extension/manifest.json) from this repository.
+3. Reload the library. For addresses other than `http://localhost` and `http://127.0.0.1`, click the extension icon while on the library page and grant access to its address.
+4. Click **Symplethesia** beside a song. The extension sends the MIDI to the import wizard and attempts to start playback. If Firefox blocks autoplay, press **Play** in Symplethesia or [allow autoplay for that site](https://support.mozilla.org/en-US/kb/block-autoplay).
+
+A temporary installation lasts until Firefox restarts. A permanent installation in standard Firefox requires a signed extension. [Firefox temporary installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) · [Firefox signing](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
+
 ## Install the skill
 
-You need [Claude Code](https://claude.com/claude-code) and [uv](https://docs.astral.sh/uv/) (`brew install uv`, or `curl -LsSf https://astral.sh/uv/install.sh | sh`). Then, inside Claude Code:
+To install the original skill from upstream, you need [Claude Code](https://claude.com/claude-code) and [uv](https://docs.astral.sh/uv/) (`brew install uv`, or `curl -LsSf https://astral.sh/uv/install.sh | sh`). Then, inside Claude Code:
 
 ```
 /plugin install ytpiano2sheet --marketplace ax3lt/ytpiano2sheet
@@ -169,46 +220,6 @@ With a smaller keyboard (`-k 61`) the files are named `<title> (61 keys).*`.
 
 With `-k 61` (or any size or range), notes outside your keyboard move up or down by whole octaves until they fit. The note names stay, so the harmony does not change; a note that lands on a key already held merges into it. The log says how many notes moved.
 
-## Bibliothèque familiale avec Docker
-
-Pour Unraid, le [guide de déploiement](deploy/unraid/README.md) fournit le fichier Compose qui récupère les images construites par GitHub et le modèle `.env` pour les comptes et les réglages.
-
-L’interface web est indépendante de la ligne de commande. Crée un compte par personne, puis démarre la bibliothèque et son service de conversion.
-
-```bash
-uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user matthieu
-uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user alice
-docker compose up -d --build
-```
-
-Ouvre [la bibliothèque locale](http://127.0.0.1:8000) et connecte-toi. La commande de gestion crée `config/users.json` avec les mots de passe hachés et la clé de session. Compose monte ce fichier en lecture seule. Après une modification des comptes, recharge la configuration avec `docker compose up -d --force-recreate web`. Sur Linux, si ton identifiant ou groupe numériques diffèrent de 1000, fournis `APP_UID` et `APP_GID` à Compose lors de la construction.
-
-- **Convertir** accepte une URL YouTube ou une vidéo envoyée depuis l’appareil, jusqu’à 512 Mio. Dans **Mes conversions**, suis la réception de la vidéo, la conversion et l’ajout à la bibliothèque. Le compteur affiche le travail traité et le pourcentage quand le total est connu. Les téléchargements terminés sont réutilisés grâce à l’identifiant YouTube. Si YouTube demande une vérification, tu peux utiliser le formulaire d’envoi de fichier.
-- Si plusieurs claviers sont visibles, indique la zone à lire dans **Réglages de calibration → Bande du clavier**. Saisis la ligne d’arrivée des barres et le bas du clavier dans l’image source, par exemple `30.5%:62%`.
-- **Bibliothèque** conserve le titre de la vidéo, le MIDI et le nom de la personne qui l’a ajouté. La recherche, les compteurs d’ouverture et les favoris fonctionnent par compte. Les morceaux et l’activité de la famille sont visibles par les personnes connectées.
-- Le bouton **⋯** ouvre les détails du morceau, dont les éventuels avertissements d’octave et les réglages de **Pistes et mains**. Les choix de main s’appliquent aux MIDI téléchargés par le compte qui les a faits.
-- **Symplethesia** ouvre directement le MIDI dans le lecteur web avec le module Firefox décrit ci-dessous. Le bouton **Partager**, dans les détails du morceau, apparaît quand le navigateur et l’appareil acceptent le partage de fichiers MIDI. [Lecteur web](https://app.symplethesia.com/) · [Partage de fichiers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API)
-
-Le volume Compose `library` contient la base SQLite, les MIDI et le cache vidéo. Pour ajouter des MIDI existants, monte leur dossier en lecture seule le temps de l’import.
-
-```bash
-docker compose run --rm --no-deps -v "/chemin/vers/mes-midi:/import:ro" worker \
-  python -m web.manage import /import --owner matthieu
-```
-
-Pour les téléphones et les autres ordinateurs, configure une adresse HTTPS sur ton réseau avec un proxy vers le port 8000, puis définis `YTPIANO2SHEET_HTTPS=1` pour activer les cookies sécurisés. `YTPIANO2SHEET_BIND` et `YTPIANO2SHEET_PORT` permettent de modifier l’écoute du port côté hôte.
-
-Si une conversion YouTube échoue, consulte son état dans **Mes conversions**. Pour voir le message de `yt-dlp` associé à l’identifiant de la vidéo, utilise `docker compose logs --tail=50 worker` après l’échec.
-
-### Lecture directe dans Symplethesia sur Firefox
-
-1. Dans Firefox sur ordinateur, ouvre `about:debugging#/runtime/this-firefox`.
-2. Choisis **Charger un module complémentaire temporaire** et sélectionne [le manifeste du module](firefox-extension/manifest.json) dans le dépôt.
-3. Recharge la bibliothèque. Si elle est hébergée à une adresse autre que `http://localhost` ou `http://127.0.0.1`, clique sur l’icône du module depuis la bibliothèque et autorise cette adresse.
-4. Clique sur **Symplethesia** à côté d’un morceau. Le module transmet le MIDI dans l’onglet du lecteur et tente de lancer la lecture. Si Firefox attend un geste pour activer le son, le morceau est prêt à jouer. Pour le départ en un clic, tu peux autoriser la lecture automatique pour le seul site `app.symplethesia.com`. [Réglage par site dans Firefox](https://support.mozilla.org/fr/kb/autoriser-bloquer-lecture-automatique-medias)
-
-Le module utilise l’assistant d’import de Symplethesia. Les choix de pistes par défaut de cet assistant s’appliquent. L’installation temporaire dure jusqu’au prochain redémarrage de Firefox. Pour une installation permanente dans Firefox standard, Mozilla doit signer le module. [Installation temporaire](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) · [Signature](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
-
 ## Tests
 
 ```
@@ -217,7 +228,7 @@ uv run test_ytpiano2sheet.py
 
 Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. It also draws a synthetic falling-bars video with known notes and checks every note, the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
 
-The family app tests exercise authentication, a real offline video conversion, the shared library, MIDI downloads, per-user settings and YouTube cache reuse.
+The family app tests cover authentication, browser language selection, a real offline video conversion, the shared library, MIDI downloads, per-user settings and YouTube cache reuse.
 
 ```bash
 uv run --python 3.13 --with-requirements web/requirements.txt --with numpy \

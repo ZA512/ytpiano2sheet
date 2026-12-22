@@ -49,6 +49,53 @@ class FamilyAppTest(unittest.TestCase):
             token = session['csrf']
         return client.post(endpoint, data={'csrf': token, **data})
 
+    def test_browser_languages_and_localized_job_status(self):
+        english = {'Accept-Language': 'de-DE,en-GB;q=0.9,fr;q=0.4'}
+        french = {'Accept-Language': 'fr-CA,en;q=0.5'}
+        client = self.app.test_client()
+        for headers, language, title in (
+            (english, 'en', 'Sign in'),
+            (french, 'fr', 'Connexion'),
+            ({'Accept-Language': 'de, en;q=0'}, 'fr', 'Connexion'),
+        ):
+            with self.subTest(headers=headers):
+                page = client.get('/login', headers=headers)
+                self.assertEqual(page.headers['Content-Language'], language)
+                self.assertIn('Accept-Language', page.vary)
+                self.assertIn(f'<html lang="{language}">', page.text)
+                self.assertIn(f'<h1>{title}</h1>', page.text)
+
+        alice = self.sign_in('alice')
+        self.assertIn('The library is empty', alice.get('/', headers=english).text)
+        self.post(alice, '/convert', url='https://invalid.example')
+        self.assertIn('Paste a link to a YouTube video.', alice.get('/convert', headers=english).text)
+        self.post(alice, '/convert', url='https://youtu.be/abcdefghijk')
+        queued = alice.get('/jobs', headers=english).get_json()[0]
+        self.assertEqual(queued['title'], 'YouTube video · abcdefghijk')
+        self.assertEqual(queued['steps'][0]['label'], 'Download')
+        with database(self.root) as db:
+            db.execute("UPDATE jobs SET state='converting', title='Étude familiale', progress=?",
+                       (json.dumps({'phase': 'read', 'current': 2400, 'total': 3000}),))
+        progress = alice.get('/jobs', headers={**english, 'Accept': 'text/html'}).text
+        self.assertIn('Étude familiale', progress)
+        self.assertIn('80% · 2,400 / 3,000 frames', progress)
+        self.assertIn('Adding to library', progress)
+
+        with database(self.root) as db:
+            db.execute("UPDATE jobs SET state='failed', failed_stage='downloading', error=?",
+                       ('Téléchargement YouTube impossible. HTTP 401',))
+        self.assertEqual(alice.get('/jobs', headers=english).get_json()[0]['error'],
+                         'Could not download the YouTube video. HTTP 401')
+        self.assertEqual(alice.get('/jobs', headers=french).get_json()[0]['error'],
+                         'Téléchargement YouTube impossible. HTTP 401')
+        with database(self.root) as db:
+            db.execute("UPDATE jobs SET state='ready', error=NULL, warning=?",
+                       ('Octave estimée. Vérifie le registre dans le MIDI.',))
+        library = alice.get('/', headers=english).text
+        self.assertIn('Étude familiale', library)
+        self.assertIn('The octave was estimated.', library)
+        self.assertIn('1 song', library)
+
     def test_dotenv_accounts_keep_existing_settings_and_log_in(self):
         path = self.root / '.env'
         path.write_text("YTPIANO2SHEET_PORT=8090\nKEEP='literal-$value'\n", encoding='utf-8')
