@@ -176,7 +176,7 @@ Ouvre [la bibliothèque locale](http://127.0.0.1:8000) et connecte-toi. La comma
 
 - **Convertir** accepte une URL YouTube ou une vidéo envoyée depuis l’appareil, jusqu’à 512 Mio. Dans **Mes conversions**, suis la réception de la vidéo, la conversion et l’ajout à la bibliothèque. Le compteur affiche le travail traité et le pourcentage quand le total est connu. Les téléchargements terminés sont réutilisés grâce à l’identifiant YouTube. Si YouTube demande une vérification, tu peux utiliser le formulaire d’envoi de fichier.
 - **Bibliothèque** conserve le titre de la vidéo, le MIDI et le nom de la personne qui l’a ajouté. La recherche, les compteurs d’ouverture et les favoris fonctionnent par compte. Les morceaux et l’activité de la famille sont visibles par les personnes connectées.
-- **Pistes et mains** affiche les couleurs estimées. Les réglages de main s’appliquent aux MIDI téléchargés par le compte qui les a choisis.
+- Le bouton **⋯** ouvre les détails du morceau, dont les éventuels avertissements d’octave et les réglages de **Pistes et mains**. Les choix de main s’appliquent aux MIDI téléchargés par le compte qui les a faits.
 - **Symplethesia** télécharge le MIDI et ouvre le lecteur web pour y importer le fichier. Le bouton **Partager** apparaît quand le navigateur et l’appareil acceptent le partage de fichiers MIDI. Le choix de l’application dépend de l’appareil. [Lecteur web](https://app.symplethesia.com/) · [Partage de fichiers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API)
 
 Le volume Compose `library` contient la base SQLite, les MIDI et le cache vidéo. Pour ajouter des MIDI existants, monte leur dossier en lecture seule le temps de l’import.

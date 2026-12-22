@@ -65,6 +65,7 @@ if (jobs) {
 const library = document.querySelector("[data-library-list]");
 if (library && library.querySelector("[data-search]")) {
   const list = library.querySelector("[data-songs]");
+  const results = library.querySelector("[data-results]");
   const entries = Array.from(list.children);
   const search = library.querySelector("[data-search]");
   const sort = library.querySelector("[data-sort]");
@@ -83,11 +84,13 @@ if (library && library.querySelector("[data-search]")) {
       family: (a, b) => Number(b.dataset.total) - Number(a.dataset.total) || compareRecent(a, b),
     };
     let shown = 0;
-    for (const entry of [...entries].sort(orders[sort.value])) {
+    const ordered = [...entries].sort(orders[sort.value]);
+    for (const [index, entry] of ordered.entries()) {
       entry.hidden = !normalize(entry.dataset.title).includes(query) || (onlyFavorites && entry.dataset.favorite !== "1");
       shown += Number(!entry.hidden);
-      list.append(entry);
+      if (list.children[index] !== entry) list.insertBefore(entry, list.children[index]);
     }
+    results.hidden = shown === 0;
     library.querySelector("[data-count]").textContent = shown + (shown === 1 ? " morceau" : " morceaux");
     const noResults = library.querySelector("[data-no-results]");
     if (noResults) noResults.hidden = shown !== 0;
@@ -106,14 +109,23 @@ if (library && library.querySelector("[data-search]")) {
   }
 
   function recordOpen(entry) {
-    if (entry.dataset.opens !== undefined) {
-      const opens = Number(entry.dataset.opens) + 1;
-      const total = Number(entry.dataset.total) + 1;
-      entry.dataset.opens = opens;
-      entry.dataset.total = total;
-      entry.querySelector("[data-my-count]").textContent = "Mes ouvertures : " + opens;
-      entry.querySelector("[data-family-count]").textContent = total + " ouverture" + (total === 1 ? "" : "s") + " dans la famille";
+    const opens = Number(entry.dataset.opens) + 1;
+    const total = Number(entry.dataset.total) + 1;
+    entry.dataset.opens = opens;
+    entry.dataset.total = total;
+    entry.querySelector("[data-my-count]").textContent = opens;
+    entry.querySelector("[data-family-count]").textContent = total + " ouverture" + (total === 1 ? "" : "s") + " dans la famille";
+    const username = library.dataset.username;
+    const activity = entry.querySelector("[data-activity]");
+    let item = Array.from(activity.children).find(row => row.dataset.activityUser === username);
+    if (!item) {
+      item = activity.appendChild(document.createElement("li"));
+      item.dataset.activityUser = username;
+      item.textContent = username + " ";
+      item.append(document.createElement("span"));
     }
+    item.querySelector("span").textContent = opens;
+    activity.hidden = false;
     if (["tested", "family"].includes(sort.value)) renderList();
   }
 
@@ -147,6 +159,9 @@ if (library && library.querySelector("[data-search]")) {
     }
   }
 
+  const shareSupported = navigator.share && navigator.canShare?.({
+    files: [new File([new Uint8Array([0])], "test.mid", { type: "audio/midi" })],
+  });
   for (const entry of entries) {
     for (const swatch of entry.querySelectorAll("[data-color]")) {
       if (/^#[0-9a-f]{6}$/.test(swatch.dataset.color)) swatch.style.backgroundColor = swatch.dataset.color;
@@ -185,8 +200,7 @@ if (library && library.querySelector("[data-search]")) {
     });
 
     const share = entry.querySelector("[data-share]");
-    const probe = new File([new Uint8Array([0])], "test.mid", { type: "audio/midi" });
-    if (!navigator.share || !navigator.canShare?.({ files: [probe] })) continue;
+    if (!shareSupported) continue;
     share.hidden = false;
     let preparedFile = null;
     share.addEventListener("click", async () => {
