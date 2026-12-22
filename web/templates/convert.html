@@ -1,50 +1,50 @@
 {% extends 'base.html' %}
-{% block title %}Convertir · Piano en famille{% endblock %}
+{% block title %}{{ t('Convertir') }} · {{ t('Piano en famille') }}{% endblock %}
 {% block content %}
   <div class="page-heading">
-    <h1>Convertir une vidéo</h1>
-    <p>Les MIDI générés rejoignent la bibliothèque familiale.</p>
+    <h1>{{ t('Convertir une vidéo') }}</h1>
+    <p>{{ t('Les MIDI générés rejoignent la bibliothèque familiale.') }}</p>
   </div>
   <div class="convert-layout">
     <form class="panel convert-form" method="post" action="{{ url_for('submit_job') }}" enctype="multipart/form-data" data-convert>
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <div class="choice" role="group" aria-label="Source de la vidéo" data-choice hidden>
-        <button type="button" class="quiet" data-source="youtube" aria-pressed="true">Lien YouTube</button>
-        <button type="button" class="quiet" data-source="upload" aria-pressed="false">Fichier vidéo</button>
+      <div class="choice" role="group" aria-label="{{ t('Source de la vidéo') }}" data-choice hidden>
+        <button type="button" class="quiet" data-source="youtube" aria-pressed="true">{{ t('Lien YouTube') }}</button>
+        <button type="button" class="quiet" data-source="upload" aria-pressed="false">{{ t('Fichier vidéo') }}</button>
       </div>
       <div class="source" data-source-field="youtube">
-        <label>Lien YouTube <input type="url" name="url" inputmode="url" placeholder="https://youtu.be/…" maxlength="2048"></label>
+        <label>{{ t('Lien YouTube') }} <input type="url" name="url" inputmode="url" placeholder="https://youtu.be/…" maxlength="2048"></label>
       </div>
       <div class="source" data-source-field="upload">
-        <label>Vidéo depuis ton appareil
+        <label>{{ t('Vidéo depuis ton appareil') }}
           <input type="file" name="video" accept="{{ extensions | join(',') }}" aria-describedby="upload-limit">
         </label>
-        <p class="hint" id="upload-limit">Jusqu’à {{ max_upload }} Mio.</p>
+        <p class="hint" id="upload-limit">{{ t('Jusqu’à {size} Mio.', size=max_upload) }}</p>
       </div>
       <div class="conversion-options">
-        <label>Clavier de sortie
+        <label>{{ t('Clavier de sortie') }}
           <select name="keys">
-            {% for size in sizes %}<option value="{{ size }}" {% if size == '61' %}selected{% endif %}>{{ size }} touches</option>{% endfor %}
+            {% for size in sizes %}<option value="{{ size }}" {% if size == '61' %}selected{% endif %}>{{ t('{size} touches', size=size) }}</option>{% endfor %}
           </select>
         </label>
-        <label class="checkbox"><input type="checkbox" name="colors" value="1" checked> Une piste par couleur</label>
+        <label class="checkbox"><input type="checkbox" name="colors" value="1" checked> {{ t('Une piste par couleur') }}</label>
       </div>
       <details class="options">
-        <summary>Réglages de calibration</summary>
+        <summary>{{ t('Réglages de calibration') }}</summary>
         <div class="option-fields">
-          <label>Touche blanche la plus basse <input name="lowest" placeholder="G1" maxlength="8"></label>
-          <label>Repère note et position <input name="anchor" placeholder="C4@404" maxlength="24"></label>
-          <label class="keyboard-band">Bande du clavier
+          <label>{{ t('Touche blanche la plus basse') }} <input name="lowest" placeholder="G1" maxlength="8"></label>
+          <label>{{ t('Repère note et position') }} <input name="anchor" placeholder="C4@404" maxlength="24"></label>
+          <label class="keyboard-band">{{ t('Bande du clavier') }}
             <input name="keyboard_band" placeholder="30.5%:62%" maxlength="32" aria-describedby="band-help">
-            <span class="hint" id="band-help">Si deux claviers sont visibles, indique la ligne où tombent les barres et le bas du clavier à lire, en pixels ou en pourcentage de la hauteur.</span>
+            <span class="hint" id="band-help">{{ t('Si deux claviers sont visibles, indique la ligne où tombent les barres et le bas du clavier à lire, en pixels ou en pourcentage de la hauteur.') }}</span>
           </label>
         </div>
       </details>
-      <button type="submit" class="primary">Créer le MIDI</button>
+      <button type="submit" class="primary">{{ t('Créer le MIDI') }}</button>
       <p class="hint" data-submit-status aria-live="polite" hidden></p>
     </form>
     <section class="panel queue" aria-labelledby="queue-title">
-      <h2 id="queue-title">Mes conversions</h2>
+      <h2 id="queue-title">{{ t('Mes conversions') }}</h2>
       <ul class="job-list" data-jobs="{{ url_for('jobs_status') }}" aria-live="polite">
         {% include 'job_list.html' %}
       </ul>

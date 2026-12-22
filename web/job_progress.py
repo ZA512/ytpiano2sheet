@@ -2,6 +2,8 @@
 
 import json
 
+from web.i18n import translate, translate_job_message
+
 STAGES = ('downloading', 'converting', 'publishing')
 PHASES = {
     'download': ('Réception de la vidéo', 'bytes'),
@@ -29,23 +31,34 @@ def parse_progress(line):
     return {'phase': phase, 'current': current, 'total': total}
 
 
-def describe_progress(progress):
+def describe_progress(progress, language):
     label, unit = PHASES[progress['phase']]
     current, total = progress['current'], progress['total']
     if current is None or unit is None:
         text = None
     elif unit == 'bytes':
-        text = f'{current / 1024**2:.1f}'.replace('.', ',') + ' Mio reçus'
+        size = f'{current / 1024**2:.1f}'
+        if language == 'fr':
+            size = size.replace('.', ',')
+        text = translate('{size} Mio reçus', language, size=size)
     else:
         count = f'{current:,} / {total:,}' if total else f'{current:,}'
-        text = count.replace(',', '\u202f') + f' {unit}' + ('' if total else ' traitées')
+        if language == 'fr':
+            count = count.replace(',', '\u202f')
+        message = '{count} ' + unit + ('' if total else ' traitées')
+        text = translate(message, language, count=count)
     if text is not None and total:
-        text = f'{100 * current // total} % · {text}'
-    return {**progress, 'label': label, 'text': text}
+        text = translate('{percent} % · {text}', language, percent=100 * current // total, text=text)
+    return {**progress, 'label': translate(label, language), 'text': text}
 
 
-def job_view(row):
+def job_view(row, language):
     job = dict(row)
+    source = job.pop('source')
+    if job['kind'] == 'youtube' and job['title'] == f'Vidéo YouTube · {source}':
+        job['title'] = translate('Vidéo YouTube · {source}', language, source=source)
+    for field in ('error', 'warning'):
+        job[field] = translate_job_message(job[field], language)
     state = job['state']
     failed_stage = job.pop('failed_stage')
     stage = failed_stage if state == 'failed' else state
@@ -64,7 +77,7 @@ def job_view(row):
             status, text = 'unknown', 'Non renseigné'
         else:
             status, text = 'pending', 'En attente'
-        steps.append({'label': label, 'status': status, 'text': text})
+        steps.append({'label': translate(label, language), 'status': status, 'text': translate(text, language)})
     raw = job.pop('progress')
-    progress = describe_progress(json.loads(raw)) if raw and state in STAGES else None
+    progress = describe_progress(json.loads(raw), language) if raw and state in STAGES else None
     return {**job, 'steps': steps, 'progress': progress}

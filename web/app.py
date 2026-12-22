@@ -3,6 +3,7 @@
 from argparse import ArgumentTypeError
 from collections import defaultdict
 from datetime import timedelta
+from functools import partial
 import io
 import json
 import os
@@ -12,11 +13,12 @@ import shutil
 import time
 from uuid import uuid4
 
-from flask import (Flask, abort, flash, jsonify, redirect, render_template, request,
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
 import mido
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
 from web.source import VIDEO_EXTENSIONS, youtube_id
 from web.storage import data_directory, database, initialize, safe_title, song_filename
@@ -62,10 +64,15 @@ def create_app(root=None, credentials=None):
     def template_context():
         if 'csrf' not in session and (request.endpoint == 'login' or session.get('user') in users):
             session['csrf'] = secrets.token_urlsafe(32)
-        return {'csrf': session.get('csrf', ''), 'username': session.get('user'), 'song_filename': song_filename}
+        return {
+            'csrf': session.get('csrf', ''), 'username': session.get('user'), 'song_filename': song_filename,
+            'language': g.language, 't': partial(translate, language=g.language),
+            'messages': browser_messages(g.language),
+        }
 
     @app.before_request
     def protect():
+        g.language = preferred_language(request.accept_languages)
         endpoint = request.endpoint
         if endpoint in (None, 'health', 'static'):
             return
@@ -83,6 +90,9 @@ def create_app(root=None, credentials=None):
     def security_headers(response):
         if request.endpoint != 'static':
             response.headers['Cache-Control'] = 'private, no-store'
+            if response.mimetype in ('text/html', 'application/json'):
+                response.headers['Content-Language'] = g.language
+                response.vary.add('Accept-Language')
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['Content-Security-Policy'] = (
@@ -93,14 +103,18 @@ def create_app(root=None, credentials=None):
 
     @app.errorhandler(413)
     def too_large(_):
-        return render_template('error.html', title='Fichier trop volumineux',
-                               message=f'La limite est de {MAX_UPLOAD_MIB} Mio par envoi.'), 413
+        message = translate('La limite est de {size} Mio par envoi.', g.language, size=MAX_UPLOAD_MIB)
+        return render_template('error.html', title='Fichier trop volumineux', message=message), 413
 
     @app.errorhandler(400)
     @app.errorhandler(404)
     @app.errorhandler(429)
     def show_error(err):
-        return render_template('error.html', title='Une erreur est survenue', message=err.description), err.code
+        message = err.description
+        if message == type(err).description:
+            message = {400: 'Demande invalide.', 404: 'Page introuvable.',
+                       429: 'Trop de tentatives. Réessaie dans quelques minutes.'}[err.code]
+        return render_template('error.html', title='Une erreur est survenue', message=message), err.code
 
     @app.get('/health')
     def health():
@@ -161,16 +175,17 @@ def create_app(root=None, credentials=None):
             job_id = song['id']
             tracks[job_id] = [dict(track, hand=hands.get((job_id, track['track']), track['hand']))
                               for track in metadata(job_id)]
-        return render_template('library.html', songs=songs, activity=activity, tracks=tracks)
+        return render_template('library.html', songs=songs, activity=activity, tracks=tracks,
+                               job_message=partial(translate_job_message, language=g.language))
 
     def recent_jobs():
         with database(root) as db:
             rows = db.execute("""
-                SELECT id, title, kind, state, error, warning, failed_stage, progress
+                SELECT id, title, kind, source, state, error, warning, failed_stage, progress
                 FROM jobs WHERE owner=? AND kind != 'import'
                 ORDER BY created DESC, rowid DESC LIMIT 20
             """, (session['user'],)).fetchall()
-        return [job_view(row) for row in rows]
+        return [job_view(row, g.language) for row in rows]
 
     @app.get('/convert')
     def conversion():
@@ -182,7 +197,7 @@ def create_app(root=None, credentials=None):
         jobs = recent_jobs()
         if request.accept_mimetypes.best == 'text/html':
             return render_template('job_list.html', jobs=jobs)
-        return jsonify([{**job, 'label': STATES[job['state']]} for job in jobs])
+        return jsonify([{**job, 'label': translate(STATES[job['state']], g.language)} for job in jobs])
 
     @app.post('/convert')
     def submit_job():

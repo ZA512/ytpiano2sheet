@@ -2,6 +2,10 @@
 
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 
+const messages = JSON.parse(document.body.dataset.messages || "{}");
+const t = message => Object.hasOwn(messages, message) ? messages[message] : message;
+const countText = (count, singular, plural) => t(count === 1 ? singular : plural).replace("{count}", count);
+
 const conversion = document.querySelector("[data-convert]");
 if (conversion) {
   const choices = conversion.querySelector("[data-choice]");
@@ -23,7 +27,7 @@ if (conversion) {
   chooseSource("youtube");
   conversion.addEventListener("submit", () => {
     const progress = conversion.querySelector("[data-submit-status]");
-    progress.textContent = "Envoi en cours…";
+    progress.textContent = t("Envoi en cours…");
     progress.hidden = false;
     conversion.querySelector('button[type="submit"]').disabled = true;
   });
@@ -70,7 +74,7 @@ if (library && library.querySelector("[data-search]")) {
   const search = library.querySelector("[data-search]");
   const sort = library.querySelector("[data-sort]");
   const favorites = library.querySelector("[data-favorites]");
-  const collator = new Intl.Collator("fr", { sensitivity: "base" });
+  const collator = new Intl.Collator(document.documentElement.lang, { sensitivity: "base" });
   const normalize = text => text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
   const compareRecent = (a, b) => Number(a.dataset.order) - Number(b.dataset.order);
 
@@ -91,7 +95,7 @@ if (library && library.querySelector("[data-search]")) {
       if (list.children[index] !== entry) list.insertBefore(entry, list.children[index]);
     }
     results.hidden = shown === 0;
-    library.querySelector("[data-count]").textContent = shown + (shown === 1 ? " morceau" : " morceaux");
+    library.querySelector("[data-count]").textContent = countText(shown, "{count} morceau", "{count} morceaux");
     const noResults = library.querySelector("[data-no-results]");
     if (noResults) noResults.hidden = shown !== 0;
   }
@@ -114,7 +118,9 @@ if (library && library.querySelector("[data-search]")) {
     entry.dataset.opens = opens;
     entry.dataset.total = total;
     entry.querySelector("[data-my-count]").textContent = opens;
-    entry.querySelector("[data-family-count]").textContent = total + " ouverture" + (total === 1 ? "" : "s") + " dans la famille";
+    entry.querySelector("[data-family-count]").textContent = countText(
+      total, "{count} ouverture dans la famille", "{count} ouvertures dans la famille",
+    );
     const username = library.dataset.username;
     const activity = entry.querySelector("[data-activity]");
     let item = Array.from(activity.children).find(row => row.dataset.activityUser === username);
@@ -134,7 +140,7 @@ if (library && library.querySelector("[data-search]")) {
     const body = new FormData(form);
     if (share) body.set("share", "1");
     const response = await fetch(form.action, { method: "POST", body });
-    if (!response.ok || response.redirected) throw new Error("Fichier indisponible.");
+    if (!response.ok || response.redirected) throw new Error(t("Fichier indisponible."));
     return new File([await response.blob()], entry.dataset.filename, { type: "audio/midi" });
   }
 
@@ -147,7 +153,7 @@ if (library && library.querySelector("[data-search]")) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.addEventListener("load", () => resolve(reader.result.split(",", 2)[1]));
-      reader.addEventListener("error", () => reject(new Error("Le MIDI n’a pas pu être lu.")));
+      reader.addEventListener("error", () => reject(new Error(t("Le MIDI n’a pas pu être lu."))));
       reader.readAsDataURL(file);
     });
   }
@@ -166,9 +172,9 @@ if (library && library.querySelector("[data-search]")) {
         if (source !== window || origin !== location.origin ||
             data?.type !== "piano-family:symplethesia:result" || data.request !== request) return;
         const result = data.result;
-        finish(result?.ok ? null : result?.error || "Symplethesia n’a pas confirmé l’ouverture.", result);
+        finish(result?.ok ? null : t(result?.error || "Symplethesia n’a pas confirmé l’ouverture."), result);
       }
-      const timer = window.setTimeout(() => finish("Symplethesia ne répond pas."), 55000);
+      const timer = window.setTimeout(() => finish(t("Symplethesia ne répond pas.")), 55000);
       window.addEventListener("message", receive);
       window.postMessage({ type: "piano-family:symplethesia:play", request, midi }, location.origin);
     });
@@ -176,15 +182,15 @@ if (library && library.querySelector("[data-search]")) {
 
   async function playInSymplethesia(entry, button) {
     if (library.dataset.symplethesiaReady !== "1") {
-      status(entry, "Active le module Piano en famille dans Firefox pour ouvrir ce morceau.");
+      status(entry, t("Active le module Piano en famille dans Firefox pour ouvrir ce morceau."));
       return;
     }
     button.disabled = true;
-    status(entry, "Ouverture dans Symplethesia…");
+    status(entry, t("Ouverture dans Symplethesia…"));
     try {
       const file = await getMidi(entry, true);
       const result = await launchPlayer({ title: entry.dataset.title, filename: file.name, base64: await toBase64(file) });
-      status(entry, result.playing ? "" : "Morceau ouvert. Appuie sur Lecture dans l’onglet Symplethesia.");
+      status(entry, result.playing ? "" : t("Morceau ouvert. Appuie sur Lecture dans l’onglet Symplethesia."));
       try {
         await markOpened(entry);
       } catch {
@@ -214,7 +220,7 @@ if (library && library.querySelector("[data-search]")) {
       recordOpen(entry);
       status(entry, message);
     } catch (error) {
-      status(entry, "Téléchargement impossible. Recharge la page et réessaie.");
+      status(entry, t("Téléchargement impossible. Recharge la page et réessaie."));
     }
   }
 
@@ -234,14 +240,14 @@ if (library && library.querySelector("[data-search]")) {
         const response = await fetch(favorite.action, {
           method: "POST", body: new FormData(favorite), headers: { Accept: "application/json" },
         });
-        if (!response.ok || response.redirected) throw new Error("Favori indisponible.");
+        if (!response.ok || response.redirected) throw new Error(t("Impossible de modifier le favori."));
         const { favorite: selected } = await response.json();
         entry.dataset.favorite = selected ? "1" : "0";
         button.setAttribute("aria-pressed", String(selected));
         button.textContent = selected ? "★" : "☆";
         renderList();
       } catch (error) {
-        status(entry, "Impossible de modifier le favori.");
+        status(entry, t("Impossible de modifier le favori."));
       } finally {
         button.disabled = false;
       }
@@ -266,20 +272,20 @@ if (library && library.querySelector("[data-search]")) {
       try {
         preparedFile ??= await getMidi(entry, true);
         if (navigator.userActivation && !navigator.userActivation.isActive) {
-          status(entry, "Le MIDI est prêt. Touche de nouveau Partager.");
+          status(entry, t("Le MIDI est prêt. Touche de nouveau Partager."));
           return;
         }
         try {
           await navigator.share({ files: [preparedFile] });
         } catch (error) {
           if (error.name === "AbortError") return;
-          await download(entry, "Le fichier est téléchargé. Tu peux l’ouvrir depuis tes fichiers.");
+          await download(entry, t("Le fichier est téléchargé. Tu peux l’ouvrir depuis tes fichiers."));
           return;
         }
         await markOpened(entry);
         status(entry, "");
       } catch (error) {
-        status(entry, "Impossible de préparer le partage.");
+        status(entry, t("Impossible de préparer le partage."));
       } finally {
         share.disabled = false;
       }

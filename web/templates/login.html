@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Connexion · Piano en famille{% endblock %}
+{% block title %}{{ t('Connexion') }} · {{ t('Piano en famille') }}{% endblock %}
 {% block shell %}login-shell{% endblock %}
 {% block content %}
   <section class="login-panel">
@@ -8,12 +8,12 @@
       <div class="keyboard">{% for _ in range(10) %}<i></i>{% endfor %}</div>
     </div>
     <div class="login-content">
-      <h1>Connexion</h1>
+      <h1>{{ t('Connexion') }}</h1>
       <form class="stack" method="post" action="{{ url_for('login') }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Identifiant <input name="username" autocomplete="username" maxlength="40" required autofocus></label>
-        <label>Mot de passe <input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
-        <button type="submit" class="primary">Se connecter</button>
+        <label>{{ t('Identifiant') }} <input name="username" autocomplete="username" maxlength="40" required autofocus></label>
+        <label>{{ t('Mot de passe') }} <input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+        <button type="submit" class="primary">{{ t('Se connecter') }}</button>
       </form>
     </div>
   </section>
