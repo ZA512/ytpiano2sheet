@@ -1,0 +1,104 @@
+name: Build and publish Docker image
+
+on:
+  push:
+    branches:
+      - main
+      - codex/family-midi
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Prepare GHCR metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=long
+
+      - name: Build the runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Test the built image and Unraid Compose configuration
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          image="${IMAGE_TAGS%%$'\n'*}"
+          docker run --rm --user 99:100 --env HOME=/data --tmpfs /data:rw,uid=99,gid=100,mode=0700 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/test_ytpiano2sheet.py,target=/app/test_ytpiano2sheet.py,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/web/test_app.py,target=/app/web/test_app.py,readonly" \
+            "$image" sh -ec 'test -w /data && python test_ytpiano2sheet.py && python -m unittest web.test_app'
+
+          scenario="$(mktemp -d "$RUNNER_TEMP/ytpiano2sheet.XXXXXX")"
+          mkdir -m 0777 "$scenario/data"
+          cp deploy/unraid/.env.example "$scenario/.env"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$scenario,target=/setup" "$image" python -c '
+          from pathlib import Path
+          from unittest.mock import patch
+          from web.manage import add_user
+          with patch("web.manage.getpass", return_value="compose-smoke-test"):
+              add_user("ci", env_file=Path("/setup/.env"))
+          '
+          export YTPIANO2SHEET_IMAGE="$image" YTPIANO2SHEET_DATA_DIR="$scenario/data"
+          compose=(docker compose --env-file "$scenario/.env" -f deploy/unraid/compose.yaml)
+          "${compose[@]}" config --quiet
+          "${compose[@]}" run --rm --no-deps --pull never -T web python -c '
+          from web.app import create_app
+          with create_app().test_client() as client:
+              assert client.get("/login").status_code == 200
+              with client.session_transaction() as session:
+                  csrf = session["csrf"]
+              response = client.post("/login", data={"username": "ci", "password": "compose-smoke-test", "csrf": csrf})
+              assert response.status_code == 303
+          '
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the tested image
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            if [[ -n "$tag" ]]; then
+              docker push "$tag"
+            fi
+          done <<< "$IMAGE_TAGS"

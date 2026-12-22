@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!ytpiano2sheet.py
+!color_tracks.py
+!web/
+!web/**
+web/**/__pycache__/
+web/**/*.pyc
+web/test_*.py

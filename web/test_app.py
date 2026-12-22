@@ -1,0 +1,227 @@
+"""Family flow against SQLite and the real offline conversion worker."""
+
+from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import cv2
+from dotenv import dotenv_values
+import mido
+import numpy as np
+from werkzeug.security import generate_password_hash
+
+from test_ytpiano2sheet import FPS, H, NOTES, TOP, W, frame
+from web.app import create_app
+from web.manage import add_user
+from web.source import youtube_id
+from web.storage import SCHEMA, database, initialize
+from web.worker import acquire, process_one, youtube_failure
+from ytpiano2sheet import fold
+
+
+class FamilyAppTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        password = generate_password_hash('phrase de test familiale')
+        self.app = create_app(self.root, {'session_key': 'x' * 64, 'users': {'alice': password, 'bob': password}})
+        self.app.testing = True
+
+    def sign_in(self, name):
+        client = self.app.test_client()
+        self.assertEqual(client.get('/').status_code, 302)
+        self.assertEqual(client.get('/login').status_code, 200)
+        self.assertEqual(client.get('/favicon.ico').status_code, 404)
+        result = self.post(client, '/login', username=name, password='phrase de test familiale')
+        self.assertEqual(result.status_code, 303)
+        self.assertEqual(client.get('/').status_code, 200)
+        return client
+
+    def post(self, client, endpoint, **data):
+        with client.session_transaction() as session:
+            token = session['csrf']
+        return client.post(endpoint, data={'csrf': token, **data})
+
+    def test_dotenv_accounts_keep_existing_settings_and_log_in(self):
+        path = self.root / '.env'
+        path.write_text("YTPIANO2SHEET_PORT=8090\nKEEP='literal-$value'\n", encoding='utf-8')
+        with patch('web.manage.getpass', return_value='phrase de test familiale'), redirect_stdout(StringIO()):
+            add_user('alice', env_file=path)
+            first = json.loads(dotenv_values(path, interpolate=False)['YTPIANO2SHEET_AUTH_JSON'])
+            add_user('bob', env_file=path)
+        settings = dotenv_values(path, interpolate=False)
+        auth = settings['YTPIANO2SHEET_AUTH_JSON']
+        accounts = json.loads(auth)
+        self.assertEqual(settings['YTPIANO2SHEET_PORT'], '8090')
+        self.assertEqual(settings['KEEP'], 'literal-$value')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(accounts['session_key'], first['session_key'])
+        self.assertEqual(accounts['users']['alice'], first['users']['alice'])
+        self.assertNotIn('phrase de test familiale', path.read_text())
+        with patch.dict(os.environ, {'YTPIANO2SHEET_AUTH_JSON': auth}):
+            self.app = create_app(self.root)
+        self.sign_in('alice')
+        self.sign_in('bob')
+
+    def test_upload_and_family_library(self):
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        self.assertEqual(alice.post('/convert', data={'url': 'https://youtu.be/abcdefghijk'}).status_code, 400)
+        video = self.root / 'synth.mp4'
+        writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, H))
+        self.assertTrue(writer.isOpened())
+        rng = np.random.default_rng(42)
+        for i in range(10 * FPS):
+            original = frame(i, rng, two_colors=True)
+            stacked = np.full_like(original, 8)
+            stacked[:340] = original[TOP - 220:]
+            stacked[344:464] = original[TOP:] * 0.8
+            writer.write(stacked)
+        writer.release()
+        result = self.post(alice, '/convert', video=(BytesIO(video.read_bytes()), 'Étude familiale.mp4'),
+                           keys='61', colors='1', keyboard_band='220:340')
+        self.assertEqual(result.status_code, 303)
+        queued = alice.get('/jobs').get_json()[0]
+        self.assertEqual([step['status'] for step in queued['steps']], ['done', 'pending', 'pending'])
+        self.assertEqual(queued['steps'][0]['label'], 'Envoi du fichier')
+        self.assertTrue(process_one(self.root))
+        with database(self.root) as db:
+            job = db.execute('SELECT * FROM jobs').fetchone()
+        self.assertEqual(job['state'], 'ready', job['error'])
+        self.assertEqual(job['owner'], 'alice')
+        self.assertEqual(job['keyboard_band'], '220:340')
+        complete = alice.get('/jobs').get_json()[0]
+        self.assertEqual([step['status'] for step in complete['steps']], ['done', 'done', 'done'])
+        self.assertIsNone(complete['progress'])
+        job_id = job['id']
+        midi = mido.MidiFile(self.root / 'midi' / f'{job_id}.mid')
+        expected = Counter(p for _, _, p in fold([(start, start + duration, pitch) for start, duration, pitch in NOTES], 36, 96))
+        actual = Counter(event.note for track in midi.tracks for event in track if event.type == 'note_on' and event.velocity)
+        self.assertEqual(actual, expected)
+        song = f'/songs/{job_id}'
+        page = bob.get('/').get_data(as_text=True)
+        self.assertIn('Étude familiale', page)
+        self.assertIn('Ajouté par alice', page)
+        tracks = json.loads((self.root / 'midi' / f'{job_id}.tracks.json').read_text())
+        self.assertEqual(len([track for track in tracks if track['color']]), 2, tracks)
+        self.post(alice, f'{song}/hands', **{f"track-{tracks[0]['track']}": 'right'})
+        self.post(alice, f'{song}/favorite')
+        with self.post(alice, f'{song}/file') as downloaded:
+            self.assertEqual(downloaded.status_code, 200)
+            self.assertIn('familiale', downloaded.headers['Content-Disposition'])
+            self.assertEqual(mido.MidiFile(file=BytesIO(downloaded.data)).tracks[tracks[0]['track']].name, 'Right hand')
+        with self.post(bob, f'{song}/file', share='1') as prepared:
+            self.assertEqual(prepared.status_code, 200)
+        with database(self.root) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM usage').fetchone()[0], 1)
+        self.assertEqual(self.post(bob, f'{song}/opened').status_code, 204)
+        with database(self.root) as db:
+            usage = [tuple(row) for row in db.execute('SELECT username, opens, favorite FROM usage ORDER BY username')]
+        self.assertEqual(usage, [('alice', 1, 1), ('bob', 1, 0)])
+        self.assertIn('2 ouvertures', bob.get('/').get_data(as_text=True))
+
+    def test_youtube_queue_and_cache(self):
+        alice = self.sign_in('alice')
+        video_id = 'abcdefghijk'
+        self.assertEqual(youtube_id(f'https://www.youtube.com/shorts/{video_id}?share=1'), video_id)
+        with self.assertRaises(ValueError):
+            youtube_id(f'https://youtube.com@another.example/watch?v={video_id}')
+        with self.assertRaises(ValueError):
+            youtube_id('https://www.youtube.com/playlist?list=abcdef')
+        self.assertEqual(self.post(alice, '/convert', url=f'https://youtu.be/{video_id}', keys='61').status_code, 303)
+
+        def download(command, timeout, *, progress):
+            self.assertEqual(command[-1], f'https://www.youtube.com/watch?v={video_id}')
+            self.assertIn('--no-playlist', command)
+            dest = Path(command[command.index('--output') + 1]).parent
+            (dest / 'video.mp4').write_bytes(b'test video')
+            (dest / 'video.info.json').write_text('{"title":"Titre original"}')
+            return 0, ''
+
+        with patch('web.worker.run_command', side_effect=download) as run:
+            video, title = acquire(self.root, video_id)
+            self.assertEqual(title, 'Titre original')
+            self.assertEqual(acquire(self.root, video_id), (video, title))
+            self.assertEqual(run.call_count, 1)
+        with database(self.root) as db:
+            queued = db.execute("SELECT kind, source, state FROM jobs").fetchone()
+        self.assertEqual(tuple(queued), ('youtube', video_id, 'queued'))
+
+    def test_youtube_failure_is_reported_without_retries(self):
+        alice = self.sign_in('alice')
+        self.post(alice, '/convert', url='https://youtu.be/oAIVepVfshM')
+        report = 'ERROR: unable to download video data: HTTP Error 403: Forbidden'
+        log = StringIO()
+
+        def reject(command, timeout, *, progress):
+            progress('progress|download|5242880|10485760')
+            active = alice.get('/jobs').get_json()[0]
+            self.assertEqual([step['status'] for step in active['steps']], ['active', 'pending', 'pending'])
+            self.assertEqual(active['progress']['text'], '50 % · 5,0 Mio reçus')
+            fragment = alice.get('/jobs', headers={'Accept': 'text/html'}).get_data(as_text=True)
+            self.assertIn('Ajout à la bibliothèque', fragment)
+            self.assertIn('<progress', fragment)
+            return 1, report
+
+        with patch('web.worker.run_command', side_effect=reject) as run, redirect_stderr(log):
+            self.assertTrue(process_one(self.root))
+            self.assertFalse(process_one(self.root))
+        run.assert_called_once()
+        self.assertIn('oAIVepVfshM', log.getvalue())
+        self.assertIn(report, log.getvalue())
+        failed = alice.get('/jobs').get_json()[0]
+        self.assertIn('HTTP 403', failed['error'])
+        self.assertEqual([step['status'] for step in failed['steps']], ['failed', 'pending', 'pending'])
+
+    def test_progress_with_unknown_total(self):
+        alice = self.sign_in('alice')
+        self.post(alice, '/convert', url='https://youtu.be/abcdefghijk')
+        with database(self.root) as db:
+            db.execute("UPDATE jobs SET state='converting', progress=?",
+                       (json.dumps({'phase': 'read', 'current': 2400, 'total': None}),))
+        job = alice.get('/jobs').get_json()[0]
+        self.assertEqual([step['status'] for step in job['steps']], ['done', 'active', 'pending'])
+        self.assertEqual(job['progress']['text'], '2\u202f400 images traitées')
+        self.assertNotIn('<progress', alice.get('/jobs', headers={'Accept': 'text/html'}).get_data(as_text=True))
+
+    def test_existing_database_gains_progress_fields(self):
+        legacy = self.root / 'legacy'
+        legacy.mkdir()
+        with database(legacy) as db:
+            db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', '')
+                             .replace("    keyboard_band TEXT NOT NULL DEFAULT '',\n", ''))
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES ('song', 'alice', 'import', 'old', 'Ancien MIDI', '61', 0, 'ready')
+            """)
+        initialize(legacy)
+        initialize(legacy)
+        with database(legacy) as db:
+            song = db.execute('SELECT title, state, progress, failed_stage, keyboard_band FROM jobs').fetchone()
+        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, ''))
+
+    def test_youtube_failure_categories(self):
+        cases = (
+            ("ERROR: Sign in to confirm you're not a bot", 'vérification'),
+            ('ERROR: HTTP Error 429: Too Many Requests', 'HTTP 429'),
+            ('ERROR: Requested format is not available', 'aucun flux vidéo'),
+            ('[download] File is larger than max-filesize', '512 Mio'),
+        )
+        for output, category in cases:
+            with self.subTest(category=category):
+                self.assertIn(category, youtube_failure(output, 1)[0])
+        report = 'ERROR: failed to fetch https://example.test/media?token=sensitive'
+        message, detail = youtube_failure(report, 1)
+        self.assertIn('failed to fetch', message)
+        self.assertNotIn('sensitive', message + detail)
+
+
+if __name__ == '__main__':
+    unittest.main()

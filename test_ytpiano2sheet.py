@@ -4,10 +4,12 @@
 # dependencies = ["numpy", "opencv-python-headless", "mido"]
 # ///
 """Self-test: draw a falling-bars video with known notes, read it back, compare. Also checks the keyboard fold."""
-import os, sys, tempfile
-import cv2, numpy as np
+import json, os, sys, tempfile
+from collections import Counter
+import cv2, mido, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ytpiano2sheet as B
+from color_tracks import color_families
 
 W, H, FPS, V, TOP = 1280, 720, 30, 5.0, 600          # frame size, fps, bar speed px/frame, keyboard top row
 WW = W / 52                                           # white key width; 88 keys, A0 at the left edge
@@ -33,14 +35,15 @@ def key_x(p):
     return (white_index(p - 1) + 1 + off) * WW
 
 
-def frame(f, rng):
+def frame(f, rng, two_colors=False):
     img = np.full((H, W, 3), 8, np.uint8)
     t = f / FPS
     for s, d, p in NOTES:                              # bars: bottom reaches TOP at the onset
         bottom = TOP - (s - t) * FPS * V; top = bottom - d * FPS * V
         if bottom < 0 or top > TOP: continue
         w = (0.85 if p % 12 not in B.BLACK else 0.55) * WW; x = key_x(p)
-        cv2.rectangle(img, (int(x - w / 2), int(max(top, 0))), (int(x + w / 2), int(min(bottom, TOP - 1))), (70, 90, 255), -1)
+        color = (255, 170, 45) if two_colors and p < 59 else (70, 90, 255)
+        cv2.rectangle(img, (int(x - w / 2), int(max(top, 0))), (int(x + w / 2), int(min(bottom, TOP - 1))), color, -1)
     for s in (2.0, 4.0, 6.0):                          # bar lines: thin, full width, moving with the bars across held notes
         y = int(TOP - (s - t) * FPS * V)
         if 0 <= y < TOP - 2: img[y:y + 2] = 200
@@ -57,9 +60,122 @@ def frame(f, rng):
     return img
 
 
+def keyboard_image(low, high, *, missing=(), extra=(), separators=True):
+    """Draw a keyboard band with the centres displaced as on physical keys."""
+    width = 30
+    whites = [p for p in range(low, high + 1) if p % 12 not in B.BLACK]
+    img = np.full((240, width * len(whites)), 12, np.uint8)
+    img[120:, :] = 225
+    centers = {}
+    for i, p in enumerate(whites):
+        centers[p] = (i + 0.5) * width
+        x = (i + 1) * width
+        if separators and i + 1 < len(whites):
+            img[120:, x] = 62
+        if i + 1 < len(whites) and (p + 1) % 12 in B.BLACK:
+            offset = {1: -3, 3: 3, 6: -4, 8: 0, 10: 4}[p % 12 + 1]
+            centers[p + 1] = x + offset
+            if p + 1 not in missing:
+                img[120:200, x + offset - 9:x + offset + 9] = 26
+        if p in extra:
+            img[122:198, x - 9:x + 9] = 24
+    return img, centers
+
+
+def check_keyboard():
+    def assert_keys(keys, centers, exact=True):
+        expected = list(sorted(centers))
+        got = [p for p, _, _ in keys]
+        assert len(got) == len(expected), (got, expected)
+        assert (got == expected if exact else [p % 12 for p in got] == [p % 12 for p in expected]), (got, expected)
+        assert max(abs(x - centers[p]) for (_, x, _), p in zip(keys, expected)) < 8
+
+    for size in ('25', '49', '61', '88'):
+        lo, hi = B.key_range(size)
+        img, centers = keyboard_image(lo, hi)
+        keys, top = B.keyboard(img)
+        assert top == 120
+        assert_keys(keys, centers)
+    for lo in (48, 50, 52, 53, 55, 57, 59):
+        img, centers = keyboard_image(lo, lo + 24, separators=False)
+        assert_keys(B.keyboard(img)[0], centers, exact=False)
+
+    img, centers = keyboard_image(43, 79, missing=(46, 61, 70), extra=(47, 59))
+    img = img[:, 5:-4].copy()
+    rng = np.random.default_rng(42)
+    img = np.clip(img.astype(int) + rng.integers(-10, 11, img.shape), 0, 255).astype(np.uint8)
+    centers = {p: x - 5 for p, x in centers.items()}
+    assert_keys(B.keyboard(img, anchor=(60, centers[60]), strict=True)[0], centers)
+    assert_keys(B.keyboard(img, lowest=43)[0], centers)
+
+    def assert_calibration_error(text, image, **options):
+        try:
+            B.keyboard(image, **options)
+        except ValueError as err:
+            assert text in str(err), err
+        else:
+            raise AssertionError(f'expected calibration error: {text}')
+
+    assert_calibration_error('ambiguous black-key pattern', img)
+    assert_calibration_error('octave is uncertain', keyboard_image(43, 79)[0], strict=True)
+    assert_calibration_error('does not match', img, lowest=44)
+    assert_calibration_error('does not match', img, lowest=43, anchor=(72, centers[60]))
+
+    img, centers = keyboard_image(60, 71, missing=(68, 70))
+    assert_calibration_error('ambiguous black-key pattern', img)
+    assert_keys(B.keyboard(img, lowest=60)[0], centers)
+
+    upper, centers = keyboard_image(36, 84)
+    lower = upper[114:] * 0.8
+    stacked = np.vstack((upper, lower)).astype(np.uint8)
+    assert B.keyboard(stacked)[1] == 246
+    keys, top = B.keyboard(stacked, band=B.keyboard_band('120:240'))
+    assert top == 120
+    assert_keys(keys, centers)
+    keys, top = B.keyboard(stacked, band=B.keyboard_band('33%:65%'))
+    assert top == 121
+    assert_keys(keys, centers)
+    assert_calibration_error('inside the 366-pixel image', stacked, band=B.keyboard_band('120:380'))
+
+
+def check_color_export(folder):
+    notes = [(i / 10, i / 10 + 0.24, pitch) for i, pitch in
+             enumerate((40, 42, 44, 58, 60, 63, 76, 80, 83, 87))]
+    groups, families = color_families([104, 109, 112, 175, 2, 4, 43, 48, 47, None], notes)
+    assert len(set(groups)) == 4 and len(set(groups[:3])) == 1 and len(set(groups[3:6])) == 1
+    assert [families[group]['hand'] for group in (groups[0], groups[3], groups[6])] == ['left', '', 'right']
+    assert groups[-1] is None
+
+    plain = os.path.join(folder, 'plain.mid')
+    colored = os.path.join(folder, 'colored.mid')
+    B.write_midi(notes, plain)
+    B.write_midi([(*note, group) for note, group in zip(notes, groups, strict=True)], colored, families=families)
+
+    def events(path):
+        counts = Counter()
+        for track in mido.MidiFile(path).tracks:
+            tick = 0
+            for event in track:
+                tick += event.time
+                if event.type in ('note_on', 'note_off'):
+                    counts[tick, event.type, event.note, event.velocity] += 1
+        return counts
+
+    assert events(plain) == events(colored)
+    midi = mido.MidiFile(colored)
+    assert [track.name for track in midi.tracks] == ['', 'Left hand', '', 'Right hand', '']
+    assert len({event.channel for track in midi.tracks for event in track if event.type == 'note_on'}) == 4
+    with open(os.path.join(folder, 'colored.tracks.json'), encoding='utf-8') as file:
+        info = json.load(file)
+    assert [track['track'] for track in info] == [1, 2, 3, 4] and info[-1]['color'] is None
+    assert B.fold([(0, 1, 24, 10), (0.5, 2, 36, 20)], 36, 96) == [(0, 2, 36, None)]
+
+
 def main():
+    check_keyboard()
     rng = np.random.default_rng(0)
     with tempfile.TemporaryDirectory() as tmp:
+        check_color_export(tmp)
         path = os.path.join(tmp, 'synthetic.mp4')
         out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, H))
         for f in range(int(10 * FPS)): out.write(frame(f, rng))
@@ -75,8 +191,11 @@ def main():
         assert abs(v - V) < 0.05, f'bar speed {v}'
         v2 = B.bar_speed(cap, FPS, ys, bg, seconds=8.35)   # 250 frames, not a multiple of 3: once biased every lag by a frame
         assert abs(v2 - V) < 0.05, f'bar speed {v2} on a 250-frame window'
-        roll, t0 = B.read_roll(cap, ys, bg, v, top)
-        got = [((s + t0) / FPS, (e + t0) / FPS, p) for s, e, p in B.bars_to_notes(roll, keys, FPS)]
+        roll, t0, colors = B.read_roll(cap, ys, bg, v, top, color=True)
+        detected = B.bars_to_notes(roll, keys, FPS)
+        got = [((s + t0) / FPS, (e + t0) / FPS, p) for s, e, p in detected]
+        hues = [hue for hue in colors.note_hues(detected, keys, 0) if hue is not None]
+        assert len(hues) >= len(got) - 2 and max(hues) - min(hues) <= 5, hues
     # Onsets are measured at the keyboard band's top, a fixed few frames from TOP: take the best common offset
     want = sorted((s, s + d, p) for s, d, p in NOTES)
     def match(off):

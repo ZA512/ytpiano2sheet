@@ -85,7 +85,7 @@ No. It reads the bars, not the sound. For a recording without bars you need an a
 ## How it works
 
 1. Downloads the video (yt-dlp) or opens a local file.
-2. Takes the median of 60 frames spread over the video: everything that moves (bars, hands, particles) disappears and the bare keyboard is left. Black keys are found high on the keys, the white-key grid from the lines between white keys, and the note names from the groups of two and three black keys.
+2. Takes the median of 60 frames spread over the video to isolate the keyboard. It fits the spacing from the black keys and any visible white-key separators, then compares the seven possible positions of the black-key pattern across the keyboard. The fit allows for missing or stray detections and clipped edges.
 3. Measures how fast the bars fall (or rise) by timing the same pattern from one row of pixels to the next.
 4. Builds a piano roll: every row above the keyboard sees each bar at a different moment; shifted back by the travel time, all rows agree on the bars and disagree on everything else (sparks, particles, glow, logos), so their median keeps just the bars. Frames where much of the screen lights up at once (title cards, fades, end screens) are left out, and pop-ups wider than any chord of bars are cut from the roll.
 5. Each bright run in the roll goes to the key whose centre is nearest; runs too wide for one bar are split over the keys whose bars fit them best. The key centres are first fitted to where the bars actually fall (a scale and a shift), since some videos draw the bars to a slightly different scale than the keyboard picture under them.
@@ -121,7 +121,12 @@ Run in a terminal without options and it asks which outputs you want, what keybo
 | `--check` | only check prerequisites for `--formats` |
 | `--meter` | meter for the sheet: `3` or `4` (quarters per bar), or `6/8`, `9/8`, `12/8` (default: guessed between 3/4 and 4/4) |
 | `--key` | key for the sheet, e.g. `D`, or `d` for D minor (default: guessed) |
-| `--lowest` | lowest key shown in the video (e.g. `C2`) when its keyboard is cut off at an unusual key |
+| `--lowest` | pitch of the lowest white key being calibrated, e.g. `C2` |
+| `--anchor` | pitch and horizontal centre of a visible key, e.g. `C4@622` for middle C at x=622 in the original image |
+| `--keyboard-band` | select which keyboard to read when several appear, e.g. `222:450` in source pixels or `30.5%:62%` in percentages of source height |
+| `--calibrate-only` | save an annotated keyboard image from a video or local screenshot before fitting centres to the bars |
+| `--strict-calibration` | stop when more than one octave placement fits and no pitch reference was supplied |
+| `--color-tracks` | export one MIDI track per bar color family and keep low-confidence notes together on an unnamed track |
 | `--start`, `--end` | only read the video between these times in seconds (title cards and end screens are usually skipped on their own) |
 | `--threshold` | brightness a bar must reach, when some bars are drawn darker than the measured threshold and get missed |
 
@@ -134,14 +139,29 @@ uv run ytpiano2sheet.py my-recording.mp4 -f mid --check
 uv run ytpiano2sheet.py https://youtu.be/p29JUpsOSTE -f pdf --meter 12/8
 ```
 
+To check a cropped keyboard, run calibration on the video or a screenshot. If a key has an octave label such as `C4`, measure its horizontal centre in pixels from the left edge of the source and pass it as an anchor. Use the same anchor for the conversion if the screenshot has the video's original size and framing.
+
+```
+uv run ytpiano2sheet.py screenshot.png --calibrate-only --anchor C4@622
+uv run ytpiano2sheet.py my-recording.mp4 --calibrate-only
+uv run ytpiano2sheet.py my-recording.mp4 -f mid,review -k 61 --anchor C4@1087
+```
+
+For a video with a virtual keyboard above a filmed keyboard, select the band containing the keys the bars hit. The first value is the strike line, measured from the top of the original frame. The second is the bottom edge of that keyboard. Use `--calibrate-only` to check the selected key centres on a local screenshot or video. Omit the band to use automatic calibration.
+
+```
+uv run ytpiano2sheet.py tutorial.mp4 -f mid,review --keyboard-band '30.5%:62%'
+```
+
 ## Outputs
 
 Files are named after the video title, in `out/<title>/`:
 
 - `.mid`: the notes as played (key-press lengths, velocity 80, no pedal).
+- With `--color-tracks`, the MIDI uses separate piano channels. The lowest and highest color families get `Left hand` and `Right hand` names when their pitch ranges are distinct. A companion `.tracks.json` records each track's suggested color and hand. The names are editable hints.
 - `.musicxml`, `.mscz`, `.pdf`: two-staff piano score with key signature, meter, tempo and bar lines.
 - `.wav`, `.m4a`: the notes rendered with the soundfont. The bars show key presses, not the sustain pedal, so for listening each note rings until the next note in the same hand (at most 2 s).
-- `review/`: images of the bar roll with every detected note boxed and labelled, 8 seconds each, for checking by eye.
+- `review/`: images of the bar roll with every detected note boxed and labelled, 8 seconds each, plus keyboard images before and after the key centres are fitted to the bars. With `--calibrate-only`, the before image is saved directly in the song folder.
 
 With a smaller keyboard (`-k 61`) the files are named `<title> (61 keys).*`.
 
@@ -149,13 +169,60 @@ With a smaller keyboard (`-k 61`) the files are named `<title> (61 keys).*`.
 
 With `-k 61` (or any size or range), notes outside your keyboard move up or down by whole octaves until they fit. The note names stay, so the harmony does not change; a note that lands on a key already held merges into it. The log says how many notes moved.
 
+## Bibliothèque familiale avec Docker
+
+Pour Unraid, le [guide de déploiement](deploy/unraid/README.md) fournit le fichier Compose qui récupère les images construites par GitHub et le modèle `.env` pour les comptes et les réglages.
+
+L’interface web est indépendante de la ligne de commande. Crée un compte par personne, puis démarre la bibliothèque et son service de conversion.
+
+```bash
+uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user matthieu
+uv run --with 'Werkzeug>=3.1,<4' python -m web.manage user alice
+docker compose up -d --build
+```
+
+Ouvre [la bibliothèque locale](http://127.0.0.1:8000) et connecte-toi. La commande de gestion crée `config/users.json` avec les mots de passe hachés et la clé de session. Compose monte ce fichier en lecture seule. Après une modification des comptes, recharge la configuration avec `docker compose up -d --force-recreate web`. Sur Linux, si ton identifiant ou groupe numériques diffèrent de 1000, fournis `APP_UID` et `APP_GID` à Compose lors de la construction.
+
+- **Convertir** accepte une URL YouTube ou une vidéo envoyée depuis l’appareil, jusqu’à 512 Mio. Dans **Mes conversions**, suis la réception de la vidéo, la conversion et l’ajout à la bibliothèque. Le compteur affiche le travail traité et le pourcentage quand le total est connu. Les téléchargements terminés sont réutilisés grâce à l’identifiant YouTube. Si YouTube demande une vérification, tu peux utiliser le formulaire d’envoi de fichier.
+- Si plusieurs claviers sont visibles, indique la zone à lire dans **Réglages de calibration → Bande du clavier**. Saisis la ligne d’arrivée des barres et le bas du clavier dans l’image source, par exemple `30.5%:62%`.
+- **Bibliothèque** conserve le titre de la vidéo, le MIDI et le nom de la personne qui l’a ajouté. La recherche, les compteurs d’ouverture et les favoris fonctionnent par compte. Les morceaux et l’activité de la famille sont visibles par les personnes connectées.
+- Le bouton **⋯** ouvre les détails du morceau, dont les éventuels avertissements d’octave et les réglages de **Pistes et mains**. Les choix de main s’appliquent aux MIDI téléchargés par le compte qui les a faits.
+- **Symplethesia** ouvre directement le MIDI dans le lecteur web avec le module Firefox décrit ci-dessous. Le bouton **Partager**, dans les détails du morceau, apparaît quand le navigateur et l’appareil acceptent le partage de fichiers MIDI. [Lecteur web](https://app.symplethesia.com/) · [Partage de fichiers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API)
+
+Le volume Compose `library` contient la base SQLite, les MIDI et le cache vidéo. Pour ajouter des MIDI existants, monte leur dossier en lecture seule le temps de l’import.
+
+```bash
+docker compose run --rm --no-deps -v "/chemin/vers/mes-midi:/import:ro" worker \
+  python -m web.manage import /import --owner matthieu
+```
+
+Pour les téléphones et les autres ordinateurs, configure une adresse HTTPS sur ton réseau avec un proxy vers le port 8000, puis définis `YTPIANO2SHEET_HTTPS=1` pour activer les cookies sécurisés. `YTPIANO2SHEET_BIND` et `YTPIANO2SHEET_PORT` permettent de modifier l’écoute du port côté hôte.
+
+Si une conversion YouTube échoue, consulte son état dans **Mes conversions**. Pour voir le message de `yt-dlp` associé à l’identifiant de la vidéo, utilise `docker compose logs --tail=50 worker` après l’échec.
+
+### Lecture directe dans Symplethesia sur Firefox
+
+1. Dans Firefox sur ordinateur, ouvre `about:debugging#/runtime/this-firefox`.
+2. Choisis **Charger un module complémentaire temporaire** et sélectionne [le manifeste du module](firefox-extension/manifest.json) dans le dépôt.
+3. Recharge la bibliothèque. Si elle est hébergée à une adresse autre que `http://localhost` ou `http://127.0.0.1`, clique sur l’icône du module depuis la bibliothèque et autorise cette adresse.
+4. Clique sur **Symplethesia** à côté d’un morceau. Le module transmet le MIDI dans l’onglet du lecteur et tente de lancer la lecture. Si Firefox attend un geste pour activer le son, le morceau est prêt à jouer. Pour le départ en un clic, tu peux autoriser la lecture automatique pour le seul site `app.symplethesia.com`. [Réglage par site dans Firefox](https://support.mozilla.org/fr/kb/autoriser-bloquer-lecture-automatique-medias)
+
+Le module utilise l’assistant d’import de Symplethesia. Les choix de pistes par défaut de cet assistant s’appliquent. L’installation temporaire dure jusqu’au prochain redémarrage de Firefox. Pour une installation permanente dans Firefox standard, Mozilla doit signer le module. [Installation temporaire](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) · [Signature](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
+
 ## Tests
 
 ```
 uv run test_ytpiano2sheet.py
 ```
 
-Draws a synthetic falling-bars video with known notes (stepwise melody, chords, neighbouring bars pressed together, repeated, very short and 2-frame notes, both ends of the keyboard, bar lines, a flash, a static logo and particles), reads it back and checks every note, plus the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
+Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. It also draws a synthetic falling-bars video with known notes and checks every note, the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
+
+The family app tests exercise authentication, a real offline video conversion, the shared library, MIDI downloads, per-user settings and YouTube cache reuse.
+
+```bash
+uv run --python 3.13 --with-requirements web/requirements.txt --with numpy \
+  --with opencv-python-headless --with mido --with yt-dlp python -m unittest web.test_app
+```
 
 ## Accuracy and limits
 
@@ -166,7 +233,7 @@ Tested on two hand-checked videos: "Je te laisserai des mots" (30 fps, gradient 
 - Pedal and dynamics are not in the bars, so the MIDI has fixed velocity and no pedal.
 - A very short note played on a key right next to a longer held one, entirely inside it, is taken for that bar's glow and dropped (think trills on a held note).
 - The sheet's beat and bar lines are guessed from the notes; rubato can produce an odd bar now and then (the log lists them). `--meter` and `--key` fix wrong guesses. Compound meters (6/8, 9/8, 12/8) are never guessed: pass `--meter`. Hands are split at middle C.
-- The lowest key is assumed for standard keyboard sizes (88, 76, 61, 49, 37 keys), and for a piano cut off by the frame edges when only one octave position fits inside A0-C8. Otherwise it guesses from middle C and warns; pass `--lowest` if needed.
+- The black-key pattern repeats every octave. The tool uses common keyboard layouts and the A0–C8 range to place the keyboard. For other crops it guesses the octave from middle C and warns. Use `--lowest` or `--anchor` to confirm the octave, and `--strict-calibration` in batch jobs that require a confirmed placement. When several note classes fit the visible pattern, conversion stops and asks for a pitch reference.
 
 ## Personal use and legal notes
 

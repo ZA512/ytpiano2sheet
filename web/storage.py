@@ -1,0 +1,91 @@
+"""Persistent jobs, MIDI files and per-user library data."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import sqlite3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('youtube', 'upload', 'import')),
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    keys TEXT NOT NULL,
+    colors INTEGER NOT NULL,
+    lowest TEXT NOT NULL DEFAULT '',
+    anchor TEXT NOT NULL DEFAULT '',
+    keyboard_band TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'queued',
+    error TEXT,
+    warning TEXT,
+    progress TEXT,
+    failed_stage TEXT,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, created);
+CREATE UNIQUE INDEX IF NOT EXISTS imports_source ON jobs(source) WHERE kind = 'import';
+CREATE TABLE IF NOT EXISTS usage (
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    username TEXT NOT NULL,
+    opens INTEGER NOT NULL DEFAULT 0,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (job_id, username)
+);
+CREATE TABLE IF NOT EXISTS hand_choices (
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    username TEXT NOT NULL,
+    track INTEGER NOT NULL,
+    hand TEXT NOT NULL CHECK (hand IN ('', 'left', 'right')),
+    PRIMARY KEY (job_id, username, track)
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    address TEXT PRIMARY KEY,
+    since INTEGER NOT NULL,
+    attempts INTEGER NOT NULL
+);
+"""
+
+
+def data_directory():
+    return Path(os.environ.get('YTPIANO2SHEET_DATA', 'out/family')).resolve()
+
+
+@contextmanager
+def database(root):
+    db = sqlite3.connect(root / 'library.sqlite3', timeout=20)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA foreign_keys = ON')
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def initialize(root):
+    for directory in ('uploads', 'cache', 'midi', 'work'):
+        (root / directory).mkdir(parents=True, exist_ok=True)
+    with database(root) as db:
+        db.execute('PRAGMA journal_mode = WAL')
+        db.executescript(SCHEMA)
+        db.execute('BEGIN IMMEDIATE')
+        columns = {column['name'] for column in db.execute('PRAGMA table_info(jobs)')}
+        if 'progress' not in columns:
+            db.execute('ALTER TABLE jobs ADD COLUMN progress TEXT')
+        if 'failed_stage' not in columns:
+            db.execute('ALTER TABLE jobs ADD COLUMN failed_stage TEXT')
+        if 'keyboard_band' not in columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN keyboard_band TEXT NOT NULL DEFAULT ''")
+
+
+def safe_title(text):
+    text = re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|｜：？＂／＼＊＜＞]', ' ', text)
+    return ' '.join(text.split())[:180].strip(' .') or 'Morceau'
+
+
+def song_filename(song):
+    size = f" ({song['keys']} keys)" if song['keys'] not in ('', '88') else ''
+    return f"{safe_title(song['title'])}{size}.mid"
