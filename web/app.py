@@ -19,7 +19,6 @@ import mido
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from web.accounts import MAX_PASSWORD_LENGTH, auth_configuration, minimum_password_length, stored_session_key
-from web.firefox_bundle import firefox_bundle
 from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
 from web.practice import piano_roll
@@ -473,15 +472,6 @@ def create_app(root=None, credentials=None):
         with database(root) as db:
             count_open(db, job_id, session['user'])
         return '', 204
-
-    @app.get('/players/symplethesia/firefox.zip')
-    def symplethesia_extension():
-        try:
-            bundle = firefox_bundle(request.host)
-        except ValueError as err:
-            abort(400, str(err))
-        return send_file(bundle, as_attachment=True, download_name='piano-en-famille-symplethesia.zip',
-                         mimetype='application/zip')
 
     @app.post('/songs/<job_id>/favorite')
     def favorite(job_id):

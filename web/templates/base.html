@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#f5f4ed">
   <link rel="icon" href="data:,">
   <title>{% block title %}{{ t('Piano en famille') }}{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=2) }}">
   {% block styles %}{% endblock %}
-  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='app.js', v=2) }}"></script>
 </head>
 <body data-messages='{{ messages | tojson }}'>
   <header class="site-header">

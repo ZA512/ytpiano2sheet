@@ -46,11 +46,12 @@ ENGLISH = {
     'Ajouté par': 'Added by',
     'Ajouté par {owner}': 'Added by {owner}',
     'Mes ouvertures': 'My opens',
+    'Ouvertures': 'Opens',
     'ouv.': 'opens',
     'Favori': 'Favorite',
     'Télécharger le MIDI': 'Download MIDI',
     'Jouer': 'Play',
-    'Travailler ce morceau dans le lecteur local': 'Practice this song in the built-in player',
+    'Jouer dans le lecteur intégré': 'Play in the built-in player',
     'Piano interactif et notes descendantes': 'Interactive piano and falling notes',
     'Position dans le morceau': 'Song position',
     'Mode': 'Mode',
@@ -65,18 +66,8 @@ ENGLISH = {
     'Clavier MIDI': 'MIDI keyboard',
     'Entrée MIDI': 'MIDI input',
     'Tu peux aussi jouer sur le piano à l’écran.': 'You can also play the on-screen piano.',
-    'Ouvrir ce MIDI dans Symplethesia': 'Open this MIDI in Symplethesia',
     'Ouvrir ce MIDI dans Midiano': 'Open this MIDI in Midiano',
-    'Ouvrir Midiano seul': 'Open Midiano on its own',
-    'Télécharger le MIDI et ouvrir Midiano': 'Download MIDI and open Midiano',
-    'Ouvrir Symplethesia seul': 'Open Symplethesia on its own',
-    'Télécharger le MIDI et ouvrir Symplethesia': 'Download MIDI and open Symplethesia',
-    'Télécharger le module Firefox': 'Download the Firefox extension',
-    'Installer le module Firefox': 'Install the Firefox extension',
-    'Si Midiano reste sur Song Library, télécharge le MIDI et ouvre-le avec File dans le lecteur.':
-        'If Midiano stays on Song Library, download the MIDI and open it with File in the player.',
-    'Avec le module Firefox déjà chargé, clique sur son icône dans cet onglet pour autoriser la bibliothèque. Le ZIP ci-dessous est déjà configuré pour cette adresse.':
-        'If the Firefox extension is already loaded, click its toolbar icon in this tab to allow the library. The ZIP below is already configured for this address.',
+    'Ouvrir Symplethesia et télécharger le MIDI': 'Open Symplethesia and download the MIDI',
     'Détails du morceau': 'Song details',
     'Détails du morceau avec avertissement d’octave': 'Song details with octave warning',
     'Partager le MIDI': 'Share MIDI',
@@ -191,7 +182,7 @@ ENGLISH = {
     'Erreur interne pendant le traitement de la vidéo.': 'An internal error occurred while processing the video.',
 }
 
-# Browser-side actions and messages returned by the Firefox bridge.
+# Browser-side actions and messages.
 ENGLISH_BROWSER = {
     'Chargement du MIDI…': 'Loading MIDI…',
     'Lecture': 'Play',
@@ -216,39 +207,14 @@ ENGLISH_BROWSER = {
     '{count} ouvertures dans la famille': '{count} family opens',
     'Envoi en cours…': 'Uploading…',
     'Fichier indisponible.': 'File unavailable.',
-    'Le MIDI n’a pas pu être lu.': 'Could not read the MIDI file.',
-    'Symplethesia n’a pas confirmé l’ouverture.': 'Symplethesia did not confirm that the file opened.',
-    'Symplethesia ne répond pas.': 'Symplethesia is not responding.',
     'Autorise l’ouverture d’un nouvel onglet et réessaie.': 'Allow the new tab to open and try again.',
     'Impossible de préparer le MIDI pour Midiano.': 'Could not prepare the MIDI for Midiano.',
-    'En attente de la récupération du MIDI par Midiano…': 'Waiting for Midiano to fetch the MIDI…',
-    'Midiano n’a pas récupéré le MIDI. Si le navigateur demande l’accès au réseau local, autorise-le. Tu peux aussi importer le fichier manuellement.':
-        'Midiano has not fetched the MIDI. Allow local network access if your browser asks, or import the file manually.',
-    'MIDI téléchargé. Dans Midiano, clique sur File pour l’ouvrir.':
-        'MIDI downloaded. Click File in Midiano to open it.',
-    'MIDI téléchargé. Dans Symplethesia, clique sur Open file pour l’importer.':
-        'MIDI downloaded. Click Open file in Symplethesia to import it.',
-    'Ouverture dans Symplethesia…': 'Opening in Symplethesia…',
-    'Morceau ouvert. Appuie sur Lecture dans l’onglet Symplethesia.': 'Song opened. Press Play in the Symplethesia tab.',
     'Téléchargement impossible. Recharge la page et réessaie.': 'Download failed. Reload the page and try again.',
     'Impossible de modifier le favori.': 'Could not update the favorite.',
     'Le MIDI est prêt. Touche de nouveau Partager.': 'The MIDI is ready. Tap Share again.',
     'Le fichier est téléchargé. Tu peux l’ouvrir depuis tes fichiers.':
         'The file was downloaded. You can open it from your files.',
     'Impossible de préparer le partage.': 'Could not prepare the file for sharing.',
-    'Le module Firefox est indisponible. Recharge la bibliothèque.': 'The Firefox extension is unavailable. Reload the library.',
-    'Cette adresse n’est pas activée dans le module Firefox.': 'The Firefox extension is not enabled for this address.',
-    'Le MIDI est invalide ou trop volumineux pour le module.': 'The MIDI file is invalid or too large for the extension.',
-    'L’onglet Symplethesia a été fermé.': 'The Symplethesia tab was closed.',
-    'Le lecteur n’a pas confirmé l’ouverture.': 'The player did not confirm that the file opened.',
-    'L’onglet Symplethesia a changé de page.': 'The Symplethesia tab navigated away.',
-    'Le fichier reçu n’est pas un MIDI valide.': 'The received file is not a valid MIDI file.',
-    'Le bouton d’import de Symplethesia est introuvable.': 'Could not find the Symplethesia import button.',
-    'Symplethesia a changé son sélecteur de fichiers.': 'The Symplethesia file picker has changed.',
-    'L’assistant d’import n’a pas reçu le MIDI.': 'The import wizard did not receive the MIDI file.',
-    'Le champ de titre est introuvable.': 'Could not find the title field.',
-    'L’import de Symplethesia n’a pas abouti.': 'Symplethesia could not complete the import.',
-    'L’analyse de Symplethesia n’est pas terminée.': 'Symplethesia has not finished analyzing the file.',
 }
 
 

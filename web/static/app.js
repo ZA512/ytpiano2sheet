@@ -114,11 +114,13 @@ if (library && library.querySelector("[data-search]")) {
     element.hidden = !message;
   }
 
-  function showPlayerHelp(entry, player) {
-    for (const help of entry.querySelectorAll("[data-player-help]")) {
-      help.hidden = help.dataset.playerHelp !== player;
-      entry.querySelector(`[aria-controls="${help.id}"]`).setAttribute("aria-expanded", String(!help.hidden));
-    }
+  const playerError = library.querySelector("[data-player-error]");
+  let playerErrorTimer;
+  function showPlayerError(message) {
+    window.clearTimeout(playerErrorTimer);
+    playerError.textContent = message;
+    playerError.hidden = !message;
+    if (message) playerErrorTimer = window.setTimeout(() => { playerError.hidden = true; }, 7000);
   }
 
   function recordOpen(entry) {
@@ -158,65 +160,6 @@ if (library && library.querySelector("[data-search]")) {
     if (response.ok && !response.redirected) recordOpen(entry);
   }
 
-  function toBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.addEventListener("load", () => resolve(reader.result.split(",", 2)[1]));
-      reader.addEventListener("error", () => reject(new Error(t("Le MIDI n’a pas pu être lu."))));
-      reader.readAsDataURL(file);
-    });
-  }
-
-  let nextPlaybackRequest = 0;
-  function launchPlayer(midi) {
-    const request = String(++nextPlaybackRequest);
-    return new Promise((resolve, reject) => {
-      function finish(error, result) {
-        window.clearTimeout(timer);
-        window.removeEventListener("message", receive);
-        if (error) reject(new Error(error));
-        else resolve(result);
-      }
-      function receive({ source, origin, data }) {
-        if (source !== window || origin !== location.origin ||
-            data?.type !== "piano-family:symplethesia:result" || data.request !== request) return;
-        const result = data.result;
-        finish(result?.ok ? null : t(result?.error || "Symplethesia n’a pas confirmé l’ouverture."), result);
-      }
-      const timer = window.setTimeout(() => finish(t("Symplethesia ne répond pas.")), 55000);
-      window.addEventListener("message", receive);
-      window.postMessage({ type: "piano-family:symplethesia:play", request, midi }, location.origin);
-    });
-  }
-
-  async function playInSymplethesia(entry, button) {
-    status(entry, "");
-    if (library.dataset.symplethesiaReady !== "1") {
-      showPlayerHelp(entry, button.getAttribute("aria-expanded") === "true" ? null : "symplethesia");
-      return;
-    }
-    showPlayerHelp(entry, null);
-    button.disabled = true;
-    status(entry, t("Ouverture dans Symplethesia…"));
-    try {
-      const file = await getMidi(entry, true);
-      const result = await launchPlayer({ title: entry.dataset.title, filename: file.name, base64: await toBase64(file) });
-      status(entry, result.playing ? "" : t("Morceau ouvert. Appuie sur Lecture dans l’onglet Symplethesia."));
-      try {
-        await markOpened(entry);
-      } catch {
-        // A failure to update the counter must not hide a successful import.
-      }
-    } catch (error) {
-      status(entry, error.message);
-      showPlayerHelp(entry, "symplethesia");
-    } finally {
-      button.disabled = false;
-    }
-  }
-
-  const midianoAttempts = new WeakMap();
-
   async function waitForMidiano(path) {
     for (const delay of [750, 1500, 3000, 6000, 8000]) {
       await new Promise(resolve => window.setTimeout(resolve, delay));
@@ -231,36 +174,26 @@ if (library && library.querySelector("[data-search]")) {
   }
 
   async function playInMidiano(entry, button) {
-    showPlayerHelp(entry, "midiano");
+    showPlayerError("");
     const tab = window.open("about:blank", "_blank");
     if (!tab) {
-      status(entry, t("Autorise l’ouverture d’un nouvel onglet et réessaie."));
+      showPlayerError(t("Autorise l’ouverture d’un nouvel onglet et réessaie."));
       return;
     }
     tab.opener = null;
-    const attempt = { manual: false };
-    midianoAttempts.set(entry, attempt);
     button.disabled = true;
-    status(entry, t("En attente de la récupération du MIDI par Midiano…"));
     try {
       const response = await fetch(button.dataset.midiano, { method: "POST", headers: { "X-CSRF-Token": csrf } });
       if (!response.ok || response.redirected) throw new Error(t("Impossible de préparer le MIDI pour Midiano."));
       const { path, status: statusPath } = await response.json();
-      if (attempt.manual) return;
       const destination = new URL(library.dataset.midianoUrl);
       destination.searchParams.set("songUrl", new URL(path, location.href).href);
       destination.searchParams.set("songName", entry.dataset.title);
       tab.location.replace(destination.href);
-      const fetched = await waitForMidiano(statusPath);
-      if (fetched) recordOpen(entry);
-      if (!attempt.manual) {
-        status(entry, fetched ? "" : t(
-          "Midiano n’a pas récupéré le MIDI. Si le navigateur demande l’accès au réseau local, autorise-le. Tu peux aussi importer le fichier manuellement.",
-        ));
-      }
+      if (await waitForMidiano(statusPath)) recordOpen(entry);
     } catch {
       tab.close();
-      if (!attempt.manual) status(entry, t("Impossible de préparer le MIDI pour Midiano."));
+      showPlayerError(t("Impossible de préparer le MIDI pour Midiano."));
     } finally {
       button.disabled = false;
     }
@@ -277,13 +210,13 @@ if (library && library.querySelector("[data-search]")) {
     window.setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
 
-  async function download(entry, message = "") {
+  async function download(entry, message = "", report = text => status(entry, text)) {
     try {
       downloadMidi(await getMidi(entry));
       recordOpen(entry);
-      status(entry, message);
-    } catch (error) {
-      status(entry, t("Téléchargement impossible. Recharge la page et réessaie."));
+      report(message);
+    } catch {
+      report(t("Téléchargement impossible. Recharge la page et réessaie."));
     }
   }
 
@@ -323,18 +256,9 @@ if (library && library.querySelector("[data-search]")) {
       await download(entry);
       button.disabled = false;
     });
-    const player = entry.querySelector("[data-player]");
-    player.addEventListener("click", () => playInSymplethesia(entry, player));
-    entry.querySelector("[data-symplethesia-manual]").addEventListener("click", () => {
-      download(entry, t("MIDI téléchargé. Dans Symplethesia, clique sur Open file pour l’importer."));
-    });
+    entry.querySelector("[data-symplethesia]").addEventListener("click", () => download(entry, "", showPlayerError));
     const midiano = entry.querySelector("[data-midiano]");
     midiano.addEventListener("click", () => playInMidiano(entry, midiano));
-    entry.querySelector("[data-midiano-manual]").addEventListener("click", () => {
-      const attempt = midianoAttempts.get(entry);
-      if (attempt) attempt.manual = true;
-      download(entry, t("MIDI téléchargé. Dans Midiano, clique sur File pour l’ouvrir."));
-    });
 
     const share = entry.querySelector("[data-share]");
     if (!shareSupported) continue;

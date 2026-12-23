@@ -12,7 +12,6 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
 
 import cv2
 from dotenv import dotenv_values
@@ -320,9 +319,14 @@ class FamilyAppTest(unittest.TestCase):
         midi = mido.MidiFile()
         midi.add_track().append(mido.Message('note_on', note=60))
         midi.save(self.root / 'midi' / f'{job_id}.mid')
-        self.assertIn('Ouvrir Symplethesia seul', alice.get('/').text)
-        self.assertIn('Ouvrir ce MIDI dans Midiano', alice.get('/').text)
-        self.assertIn('Télécharger le MIDI et ouvrir Midiano', alice.get('/').text)
+        library = alice.get('/').text
+        self.assertIn('title="Mes ouvertures">Ouvertures', library)
+        controls = ('data-favorite-form', 'data-download-form', 'local-player-link', 'data-midiano=',
+                    'data-symplethesia', '<details class="song-details">')
+        self.assertEqual(list(map(library.index, controls)), sorted(map(library.index, controls)))
+        self.assertIn('title="Ouvrir ce MIDI dans Midiano"', library)
+        self.assertIn('title="Ouvrir Symplethesia et télécharger le MIDI"', library)
+        self.assertNotIn('data-player-help', library)
 
         endpoint = f'/songs/{job_id}/midiano'
         player = self.app.test_client()
@@ -384,25 +388,6 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(piano_notes, [{'start': 0, 'end': 1.5, 'pitch': 60, 'velocity': 70, 'hand': 'right'}])
         self.assertEqual(bob.get(data).get_json()['notes'][0]['hand'], 'left')
         self.assertEqual(alice.get('/songs/absent/notes').status_code, 404)
-
-    def test_symplethesia_zip_is_configured_for_the_library_address(self):
-        endpoint = '/players/symplethesia/firefox.zip'
-        self.assertEqual(self.app.test_client().get(endpoint).status_code, 302)
-        alice = self.app.test_client()
-        address = 'http://192.168.10.2:8070'
-        with alice.session_transaction(base_url=address) as session:
-            session['user'] = 'alice'
-        with alice.get(endpoint, base_url=address) as response:
-            self.assertEqual(response.status_code, 200)
-            self.assertIn('piano-en-famille-symplethesia.zip', response.headers['Content-Disposition'])
-            with ZipFile(BytesIO(response.data)) as bundle:
-                manifest = json.loads(bundle.read('manifest.json'))
-                self.assertEqual(manifest['content_scripts'][0]['matches'], ['*://192.168.10.2/*'])
-                self.assertEqual(manifest['host_permissions'],
-                                 ['https://app.symplethesia.com/*', '*://192.168.10.2/*'])
-                self.assertNotIn('optional_host_permissions', manifest)
-                self.assertIn(b'const configuredLibraryHost = "192.168.10.2:8070";', bundle.read('config.js'))
-                self.assertIn('LICENSE', bundle.namelist())
 
     def test_youtube_list_validates_before_adding_and_preserves_order(self):
         alice = self.sign_in('alice')

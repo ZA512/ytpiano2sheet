@@ -3,8 +3,6 @@
 !LICENSE
 !ytpiano2sheet.py
 !color_tracks.py
-!firefox-extension/
-!firefox-extension/**
 !web/
 !web/**
 web/**/__pycache__/

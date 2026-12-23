@@ -7,7 +7,7 @@
     {% if songs %}<a class="primary" href="{{ url_for('conversion') }}">+ {{ t('Convertir une vidéo') }}</a>{% endif %}
   </div>
   <section aria-label="{{ t('Morceaux MIDI') }}" data-library-list data-username="{{ username }}"
-           data-midiano-url="{{ midiano_url }}" data-symplethesia-bridge="1">
+           data-midiano-url="{{ midiano_url }}">
     <div class="toolbar" {% if not songs %}hidden{% endif %}>
       <label class="search"><span class="sr-only">{{ t('Rechercher un morceau') }}</span>
         <input data-search type="search" placeholder="{{ t('Rechercher un morceau…') }}" autocomplete="off">
@@ -25,7 +25,7 @@
     <p class="list-count" data-count aria-live="polite">{{ t('{count} morceau' if songs|length == 1 else '{count} morceaux', count=songs|length) }}</p>
     <div class="song-table" data-results {% if not songs %}hidden{% endif %}>
       <div class="song-table-head" aria-hidden="true">
-        <span>{{ t('Titre') }}</span><span>{{ t('Ajouté par') }}</span><span>{{ t('Mes ouvertures') }}</span>
+        <span>{{ t('Titre') }}</span><span>{{ t('Ajouté par') }}</span><span title="{{ t('Mes ouvertures') }}">{{ t('Ouvertures') }}</span>
       </div>
       <ul class="song-list" data-songs>
       {% for song in songs %}
@@ -47,8 +47,6 @@
               </span>
             </div>
             <div class="song-actions">
-              <a class="quiet player-link local-player-link" href="{{ url_for('practice', job_id=song.id) }}"
-                 title="{{ t('Travailler ce morceau dans le lecteur local') }}">{{ t('Jouer') }}</a>
               <form method="post" action="{{ url_for('favorite', job_id=song.id) }}" data-favorite-form>
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <button type="submit" class="quiet song-icon-button favorite" aria-pressed="{{ 'true' if song.favorite else 'false' }}"
@@ -60,32 +58,22 @@
                   <span class="download-icon" aria-hidden="true"></span>
                 </button>
               </form>
-              <button class="quiet player-link" type="button" data-midiano="{{ url_for('midiano_link', job_id=song.id) }}"
-                      aria-controls="midiano-help-{{ song.id }}" aria-expanded="false" title="{{ t('Ouvrir ce MIDI dans Midiano') }}">
-                Midiano <span aria-hidden="true">↗</span>
+              <a class="quiet song-icon-button local-player-link" href="{{ url_for('practice', job_id=song.id) }}"
+                 aria-label="{{ t('Jouer dans le lecteur intégré') }}" title="{{ t('Jouer dans le lecteur intégré') }}">
+                <span class="play-icon" aria-hidden="true"></span>
+              </a>
+              <button class="quiet song-icon-button" type="button" data-midiano="{{ url_for('midiano_link', job_id=song.id) }}"
+                      aria-label="{{ t('Ouvrir ce MIDI dans Midiano') }}" title="{{ t('Ouvrir ce MIDI dans Midiano') }}">
+                <span class="player-icon midiano-icon" aria-hidden="true">M</span>
               </button>
-              <button class="quiet player-link" type="button" data-player aria-controls="symplethesia-help-{{ song.id }}"
-                      aria-expanded="false" title="{{ t('Ouvrir ce MIDI dans Symplethesia') }}">
-                Symplethesia <span aria-hidden="true">↗</span>
-              </button>
+              <a class="quiet song-icon-button" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer"
+                 data-symplethesia aria-label="{{ t('Ouvrir Symplethesia et télécharger le MIDI') }}"
+                 title="{{ t('Ouvrir Symplethesia et télécharger le MIDI') }}">
+                <span class="player-icon symplethesia-icon" aria-hidden="true">S</span>
+              </a>
             </div>
           </div>
           <p class="hint action-status" data-action-status aria-live="polite" hidden></p>
-          <div class="player-help" data-player-help="midiano" id="midiano-help-{{ song.id }}" hidden>
-            <p class="hint">{{ t('Si Midiano reste sur Song Library, télécharge le MIDI et ouvre-le avec File dans le lecteur.') }}</p>
-            <a class="quiet" href="{{ midiano_url }}?mode=song" target="_blank" rel="noopener noreferrer"
-               data-midiano-manual>{{ t('Télécharger le MIDI et ouvrir Midiano') }} ↗</a>
-            <a class="quiet" href="{{ midiano_url }}?mode=song" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Midiano seul') }} ↗</a>
-          </div>
-          <div class="player-help" data-player-help="symplethesia" id="symplethesia-help-{{ song.id }}" hidden>
-            <p class="hint">{{ t('Avec le module Firefox déjà chargé, clique sur son icône dans cet onglet pour autoriser la bibliothèque. Le ZIP ci-dessous est déjà configuré pour cette adresse.') }}</p>
-            <a class="quiet" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer"
-               data-symplethesia-manual>{{ t('Télécharger le MIDI et ouvrir Symplethesia') }} ↗</a>
-            <a class="quiet" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Symplethesia seul') }} ↗</a>
-            <a class="quiet" href="{{ url_for('symplethesia_extension') }}">{{ t('Télécharger le module Firefox') }}</a>
-            <a class="quiet" href="https://github.com/ZA512/ytpiano2sheet#play-directly-in-symplethesia-with-firefox"
-               target="_blank" rel="noopener noreferrer">{{ t('Installer le module Firefox') }} ↗</a>
-          </div>
           <details class="song-details">
             <summary class="quiet song-icon-button" title="{{ warning or t('Détails du morceau') }}">
               <span class="sr-only">{{ t('Détails du morceau avec avertissement d’octave' if warning else 'Détails du morceau') }}</span><span aria-hidden="true">⋯</span>
@@ -128,5 +116,6 @@
     {% else %}
       <p class="panel empty" data-no-results hidden>{{ t('Aucun morceau ne correspond à la recherche.') }}</p>
     {% endif %}
+    <p class="notice error player-error" data-player-error role="status" hidden></p>
   </section>
 {% endblock %}
