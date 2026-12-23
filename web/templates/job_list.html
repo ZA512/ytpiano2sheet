@@ -17,7 +17,11 @@
         {% endif %}
       </div>
     {% endif %}
-    {% if job.error or job.warning %}<p class="{% if job.error %}job-error{% else %}hint{% endif %}">{{ job.error or job.warning }}</p>{% endif %}
+    {% if job.wait %}
+      <p class="hint">{{ job.wait.text }}</p>
+    {% elif job.error or job.warning %}
+      <p class="{% if job.error %}job-error{% else %}hint{% endif %}">{{ job.error or job.warning }}</p>
+    {% endif %}
     {% if job.state == 'ready' %}<a href="{{ url_for('library', _anchor='song-' + job.id) }}">{{ t('Voir dans la bibliothèque') }}</a>{% endif %}
   </li>
 {% else %}

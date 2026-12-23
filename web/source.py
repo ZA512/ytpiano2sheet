@@ -5,6 +5,13 @@ from urllib.parse import parse_qs, urlsplit
 
 VIDEO_EXTENSIONS = {'.mp4', '.webm', '.mkv', '.mov', '.m4v', '.avi'}
 YOUTUBE_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'}
+MAX_YOUTUBE_LINKS = 100
+
+
+class YouTubeListError(ValueError):
+    def __init__(self, message, **values):
+        super().__init__(message)
+        self.values = values
 
 
 def youtube_id(source):
@@ -26,3 +33,19 @@ def youtube_id(source):
     except ValueError:
         pass
     raise ValueError('Colle un lien vers une vidéo YouTube.')
+
+
+def youtube_ids(text):
+    """Validate a whole submission before enqueuing the distinct videos in order."""
+    links = [(number, line.strip()) for number, line in enumerate(text.splitlines(), start=1) if line.strip()]
+    if len(links) > MAX_YOUTUBE_LINKS:
+        raise YouTubeListError('Tu peux ajouter au maximum {limit} liens YouTube à la fois.', limit=MAX_YOUTUBE_LINKS)
+    ids = []
+    for number, link in links:
+        try:
+            ids.append(youtube_id(link))
+        except ValueError as err:
+            if len(links) == 1:
+                raise
+            raise YouTubeListError('Le lien YouTube à la ligne {line} est invalide.', line=number) from err
+    return list(dict.fromkeys(ids))

@@ -16,8 +16,9 @@ if (conversion) {
     }
     for (const field of conversion.querySelectorAll("[data-source-field]")) {
       field.hidden = field.dataset.sourceField !== source;
-      field.querySelector("input").disabled = field.hidden;
-      field.querySelector("input").required = !field.hidden;
+      const input = field.querySelector("input, textarea");
+      input.disabled = field.hidden;
+      input.required = !field.hidden;
     }
   }
   choices.addEventListener("click", event => {

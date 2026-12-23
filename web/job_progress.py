@@ -52,13 +52,38 @@ def describe_progress(progress, language):
     return {**progress, 'label': translate(label, language), 'text': text}
 
 
-def job_view(row, language):
+def youtube_wait(job, language, now):
+    available_at = job.pop('youtube_available_at')
+    if job['kind'] != 'youtube' or job['state'] != 'queued' or available_at is None:
+        return None
+    retrying = bool(job['youtube_retries'] and job['error'])
+    remaining = max(0, available_at - now)
+    if not remaining and not retrying:
+        return None
+    minutes, seconds = divmod(remaining, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        delay = f'{hours} h {minutes:02} min'
+    elif minutes:
+        delay = f'{minutes} min {seconds:02} s'
+    else:
+        delay = f'{seconds} s'
+    message = ('HTTP 403 · tentative {attempt} dans {delay}' if retrying
+               else 'File YouTube en pause · reprise dans {delay}')
+    return {
+        'retrying': retrying, 'until': available_at, 'remaining': remaining,
+        'text': translate(message, language, delay=delay, attempt=job['youtube_retries'] + 1),
+    }
+
+
+def job_view(row, language, *, now):
     job = dict(row)
     source = job.pop('source')
     if job['kind'] == 'youtube' and job['title'] == f'Vidéo YouTube · {source}':
         job['title'] = translate('Vidéo YouTube · {source}', language, source=source)
     for field in ('error', 'warning'):
         job[field] = translate_job_message(job[field], language)
+    wait = youtube_wait(job, language, now)
     state = job['state']
     failed_stage = job.pop('failed_stage')
     stage = failed_stage if state == 'failed' else state
@@ -75,9 +100,11 @@ def job_view(row, language):
             status, text = 'active', 'En cours'
         elif state == 'failed' and at == -1:
             status, text = 'unknown', 'Non renseigné'
+        elif index == 0 and wait:
+            status, text = 'pending', 'En pause'
         else:
             status, text = 'pending', 'En attente'
         steps.append({'label': translate(label, language), 'status': status, 'text': translate(text, language)})
     raw = job.pop('progress')
     progress = describe_progress(json.loads(raw), language) if raw and state in STAGES else None
-    return {**job, 'steps': steps, 'progress': progress}
+    return {**job, 'steps': steps, 'progress': progress, 'wait': wait}

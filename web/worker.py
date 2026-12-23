@@ -21,18 +21,33 @@ from web.storage import data_directory, database, initialize, safe_title
 
 ROOT = Path(__file__).resolve().parents[1]
 VIDEO_ID = re.compile(r'[\w-]{11}', re.ASCII)
+YOUTUBE_RETRY_DELAY = 5 * 60
+YOUTUBE_SUCCESS_DELAY = 2 * 60
 
 
 class ConversionError(Exception):
     pass
 
 
-def update(root, job_id, state, *, error=None, warning=None, title=None):
+class YouTubeForbidden(ConversionError):
+    pass
+
+
+def defer_youtube(db, available_at):
+    db.execute("""
+        INSERT INTO youtube_schedule(id, available_at) VALUES (1, ?)
+        ON CONFLICT(id) DO UPDATE SET available_at=excluded.available_at
+    """, (available_at,))
+
+
+def update(root, job_id, state, *, error=None, warning=None, title=None, youtube_available_at=None):
     with database(root) as db:
         db.execute("""
             UPDATE jobs SET failed_stage=CASE WHEN ?='failed' THEN state END,
                 state=?, error=?, warning=?, title=COALESCE(?, title), progress=NULL WHERE id=?
         """, (state, state, error, warning, title, job_id))
+        if youtube_available_at is not None:
+            defer_youtube(db, youtube_available_at)
 
 
 def record_progress(root, job_id, stage):
@@ -106,8 +121,10 @@ def youtube_failure(output, code):
         message = 'YouTube demande une vérification ou une connexion. Utilise le formulaire d’envoi de vidéo.'
     elif 'http error 429' in report or 'too many requests' in report:
         message = 'Le serveur vidéo limite temporairement les requêtes (HTTP 429). Utilise le formulaire d’envoi de vidéo.'
-    elif 'http error 403' in report or '403 forbidden' in report:
-        message = 'Le serveur vidéo a refusé la requête (HTTP 403). La page YouTube peut rester visible dans ton navigateur.'
+    elif re.search(r'\b(?:http(?: error)?\s+403|403 forbidden)\b', report):
+        return YouTubeForbidden(
+            'Le serveur vidéo a refusé la requête (HTTP 403). La page YouTube peut rester visible dans ton navigateur.'
+        ), detail
     elif any(fragment in report for fragment in ('requested format is not available', 'no video formats found', 'only images are available')):
         message = 'YouTube ne fournit aucun flux vidéo utilisable par le service pour ce lien.'
     elif 'private video' in report or 'video unavailable' in report:
@@ -120,7 +137,7 @@ def youtube_failure(output, code):
         message = 'Téléchargement YouTube impossible.'
         if detail:
             message += ' ' + detail.removeprefix('ERROR:').strip()
-    return message, detail
+    return ConversionError(message), detail
 
 
 def acquire(root, video_id, *, progress=None):
@@ -152,9 +169,9 @@ def acquire(root, video_id, *, progress=None):
         media = [path for path in temp.iterdir() if path.stem == 'video'
                  and path.suffix in VIDEO_EXTENSIONS and path.is_file() and path.stat().st_size]
         if code or len(media) != 1:
-            message, detail = youtube_failure(output, code)
-            print(f'YouTube {video_id} (yt-dlp {code}) — {detail or message}', file=sys.stderr, flush=True)
-            raise ConversionError(message)
+            error, detail = youtube_failure(output, code)
+            print(f'YouTube {video_id} (yt-dlp {code}) — {detail or error}', file=sys.stderr, flush=True)
+            raise error
         info = json.loads((temp / 'video.info.json').read_text(encoding='utf-8'))
         title = safe_title(info.get('title') or video_id)
         folder.mkdir(exist_ok=True)
@@ -200,7 +217,8 @@ def convert(root, job):
             tracks.replace(root / 'midi' / f'{job_id}.tracks.json')
         midi.replace(root / 'midi' / f'{job_id}.mid')
     warning = 'Octave estimée. Vérifie le registre dans le MIDI.' if 'keyboard octave is uncertain' in output else None
-    update(root, job_id, 'ready', title=title, warning=warning)
+    youtube_available_at = int(time.time()) + YOUTUBE_SUCCESS_DELAY if job['kind'] == 'youtube' else None
+    update(root, job_id, 'ready', title=title, warning=warning, youtube_available_at=youtube_available_at)
     if upload is not None:
         shutil.rmtree(upload.parent, ignore_errors=True)
 
@@ -210,13 +228,27 @@ def process_one(root):
         job = db.execute("""
             UPDATE jobs SET state=CASE WHEN kind='youtube' THEN 'downloading' ELSE 'converting' END,
                 error=NULL, warning=NULL, failed_stage=NULL, progress=NULL
-            WHERE id=(SELECT id FROM jobs WHERE state='queued' ORDER BY created, rowid LIMIT 1)
+            WHERE id=(
+                SELECT id FROM jobs
+                WHERE state='queued' AND (
+                    kind != 'youtube' OR COALESCE((SELECT available_at FROM youtube_schedule WHERE id=1), 0) <= ?
+                )
+                ORDER BY rowid LIMIT 1
+            )
             RETURNING *
-        """).fetchone()
+        """, (int(time.time()),)).fetchone()
     if job is None:
         return False
     try:
         convert(root, job)
+    except YouTubeForbidden as err:
+        delay = YOUTUBE_RETRY_DELAY * 2 ** job['youtube_retries']
+        with database(root) as db:
+            db.execute("""
+                UPDATE jobs SET state='queued', error=?, progress=NULL, youtube_retries=youtube_retries+1
+                WHERE id=?
+            """, (str(err), job['id']))
+            defer_youtube(db, int(time.time()) + delay)
     except ConversionError as err:
         update(root, job['id'], 'failed', error=str(err))
     except Exception as err:

@@ -6,7 +6,7 @@ Convert a falling-note piano tutorial video to MIDI. This fork adds a shared [fa
 
 ## Family MIDI library
 
-Use a YouTube link or upload a video file to convert it to MIDI. Everyone with an account can search and download the family's songs. Each account keeps its own favorites, open counts and hand assignments.
+Paste YouTube links or upload a video file to convert to MIDI. Everyone with an account can search and download the family's songs. Each account keeps its own favorites, open counts and hand assignments.
 
 The web interface follows the browser's preferred supported language (English or French, including regional variants such as `en-GB` and `fr-CA`). French is used when the browser sends no supported language. To switch, change the language order in your browser and reload the page.
 
@@ -50,7 +50,9 @@ docker compose up -d --wait
 
 ### Convert and play
 
-- **Convert** accepts a YouTube link or an upload of up to 512 MiB. **My conversions** shows video reception, conversion progress and publishing. If YouTube declines the request, use the upload form with a video file you already have permission to use. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics.
+- **Convert** accepts up to 100 YouTube links, one per line, or a video upload of up to 512 MiB. A list uses the same keyboard and calibration settings for all its videos.
+- The worker processes YouTube links in order and waits two minutes after a successful conversion before starting the next one. After HTTP 403, it retries the same video after 5 minutes, then 10, 20 and so on. The queue and its deadlines stay in SQLite, so you can close the page and return to **My conversions** to see the progress and time remaining. Video uploads can still run when YouTube downloads are paused.
+- Other download errors appear in **My conversions**. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics, or use the upload form with a video file you have permission to use.
 - If the video shows two keyboards, set **Calibration settings → Keyboard band** to the strike line and the bottom edge of the keyboard to read. For example, `30.5%:62%` measures both positions from the top of the original frame.
 - Use **⋯** next to a song to check octave warnings, assign each color track to a hand or share the MIDI on devices that support file sharing. Hand assignments affect the MIDI opened or downloaded by the account that saved them.
 - Use the **Symplethesia** button to send a MIDI directly to the player in desktop Firefox with the extension below.

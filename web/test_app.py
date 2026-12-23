@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -300,10 +301,86 @@ class FamilyAppTest(unittest.TestCase):
             queued = db.execute("SELECT kind, source, state FROM jobs").fetchone()
         self.assertEqual(tuple(queued), ('youtube', video_id, 'queued'))
 
-    def test_youtube_failure_is_reported_without_retries(self):
+    def test_youtube_list_validates_before_adding_and_preserves_order(self):
+        alice = self.sign_in('alice')
+        urls = [f'https://youtu.be/{number:011d}' for number in range(25)]
+        invalid = '\n'.join((urls[0], '', 'https://other.example/video'))
+        self.post(alice, '/convert', url=invalid)
+        self.assertIn('Le lien YouTube à la ligne 3 est invalide.', alice.get('/convert').text)
+        self.assertEqual(alice.get('/jobs').get_json(), [])
+
+        self.post(alice, '/convert', url='\n'.join([*urls[:1], urls[0] + '?si=test', '', *urls[1:]]), keys='49')
+        self.assertIn('25 vidéos ajoutées à la file de conversion.', alice.get('/convert').text)
+        jobs = alice.get('/jobs').get_json()
+        self.assertEqual([job['title'] for job in jobs], [f'Vidéo YouTube · {number:011d}' for number in range(25)])
+        with database(self.root) as db:
+            self.assertEqual([row['keys'] for row in db.execute('SELECT keys FROM jobs')], ['49'] * 25)
+
+    def test_youtube_retry_and_cooldown_survive_between_worker_runs(self):
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        first_id = 'abcdefghijk'
+        second_id = 'lmnopqrstuv'
+        self.post(alice, '/convert', url=f'https://youtu.be/{first_id}\nhttps://youtu.be/{second_id}')
+        self.post(bob, '/convert', url='https://youtu.be/oAIVepVfshM')
+        attempts = []
+        initial = int(time.time())
+
+        def commands(command, timeout, *, progress):
+            if 'yt_dlp' in command:
+                video_id = command[-1].split('=')[-1]
+                attempts.append(video_id)
+                if len(attempts) <= 2:
+                    return 1, 'ERROR: HTTP Error 403: Forbidden'
+                dest = Path(command[command.index('--output') + 1]).parent
+                (dest / 'video.mp4').write_bytes(b'test video')
+                (dest / 'video.info.json').write_text(json.dumps({'title': video_id}))
+            else:
+                dest = Path(command[command.index('-o') + 1])
+                mido.MidiFile().save(dest / 'output.mid')
+            return 0, ''
+
+        with patch('web.worker.run_command', side_effect=commands), patch('web.worker.time.time', return_value=initial) as clock:
+            self.assertTrue(process_one(self.root))
+            first, second = alice.get('/jobs').get_json()
+            self.assertEqual(first['wait']['remaining'], 300)
+            self.assertIn('HTTP 403 · tentative 2', first['wait']['text'])
+            self.assertEqual(second['wait']['remaining'], 300)
+            self.assertEqual(bob.get('/jobs').get_json()[0]['wait']['remaining'], 300)
+            self.assertIn('HTTP 403 · attempt 2', alice.get('/jobs', headers={
+                'Accept': 'text/html', 'Accept-Language': 'en',
+            }).text)
+            self.assertFalse(process_one(self.root))
+
+            self.post(alice, '/convert', video=(BytesIO(b'test local upload'), 'local.mp4'))
+            self.assertTrue(process_one(self.root))
+            self.assertEqual(attempts, [first_id])
+
+            clock.return_value = initial + 300
+            initialize(self.root)
+            self.assertTrue(process_one(self.root))
+            first = alice.get('/jobs').get_json()[0]
+            self.assertEqual(first['wait']['remaining'], 600)
+            self.assertIn('HTTP 403 · tentative 3', first['wait']['text'])
+            clock.return_value = initial + 899
+            self.assertFalse(process_one(self.root))
+
+            clock.return_value = initial + 900
+            self.assertTrue(process_one(self.root))
+            jobs = alice.get('/jobs').get_json()
+            self.assertEqual(next(job for job in jobs if job['title'] == first_id)['state'], 'ready')
+            self.assertEqual(jobs[0]['wait']['remaining'], 120)
+            self.assertIn('File YouTube en pause', jobs[0]['wait']['text'])
+            clock.return_value = initial + 1019
+            self.assertFalse(process_one(self.root))
+            clock.return_value = initial + 1020
+            self.assertTrue(process_one(self.root))
+            self.assertEqual(attempts, [first_id, first_id, first_id, second_id])
+
+    def test_youtube_non_403_failure_is_reported_without_retries(self):
         alice = self.sign_in('alice')
         self.post(alice, '/convert', url='https://youtu.be/oAIVepVfshM')
-        report = 'ERROR: unable to download video data: HTTP Error 403: Forbidden'
+        report = 'ERROR: unable to download video data: HTTP Error 429: Too Many Requests'
         log = StringIO()
 
         def reject(command, timeout, *, progress):
@@ -323,7 +400,7 @@ class FamilyAppTest(unittest.TestCase):
         self.assertIn('oAIVepVfshM', log.getvalue())
         self.assertIn(report, log.getvalue())
         failed = alice.get('/jobs').get_json()[0]
-        self.assertIn('HTTP 403', failed['error'])
+        self.assertIn('HTTP 429', failed['error'])
         self.assertEqual([step['status'] for step in failed['steps']], ['failed', 'pending', 'pending'])
 
     def test_progress_with_unknown_total(self):
@@ -342,6 +419,7 @@ class FamilyAppTest(unittest.TestCase):
         legacy.mkdir()
         with database(legacy) as db:
             db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', '')
+                             .replace('    youtube_retries INTEGER NOT NULL DEFAULT 0,\n', '')
                              .replace("    keyboard_band TEXT NOT NULL DEFAULT '',\n", ''))
             db.execute("""
                 INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
@@ -350,8 +428,8 @@ class FamilyAppTest(unittest.TestCase):
         initialize(legacy)
         initialize(legacy)
         with database(legacy) as db:
-            song = db.execute('SELECT title, state, progress, failed_stage, keyboard_band FROM jobs').fetchone()
-        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, ''))
+            song = db.execute('SELECT title, state, progress, failed_stage, keyboard_band, youtube_retries FROM jobs').fetchone()
+        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0))
 
     def test_youtube_failure_categories(self):
         cases = (
@@ -362,11 +440,11 @@ class FamilyAppTest(unittest.TestCase):
         )
         for output, category in cases:
             with self.subTest(category=category):
-                self.assertIn(category, youtube_failure(output, 1)[0])
+                self.assertIn(category, str(youtube_failure(output, 1)[0]))
         report = 'ERROR: failed to fetch https://example.test/media?token=sensitive'
-        message, detail = youtube_failure(report, 1)
-        self.assertIn('failed to fetch', message)
-        self.assertNotIn('sensitive', message + detail)
+        error, detail = youtube_failure(report, 1)
+        self.assertIn('failed to fetch', str(error))
+        self.assertNotIn('sensitive', str(error) + detail)
 
 
 if __name__ == '__main__':

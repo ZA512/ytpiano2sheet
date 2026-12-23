@@ -21,7 +21,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from web.accounts import MAX_PASSWORD_LENGTH, auth_configuration, minimum_password_length, stored_session_key
 from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
-from web.source import VIDEO_EXTENSIONS, youtube_id
+from web.source import MAX_YOUTUBE_LINKS, VIDEO_EXTENSIONS, YouTubeListError, youtube_ids
 from web.storage import data_directory, database, initialize, safe_title, song_filename
 from ytpiano2sheet import HAND_NAMES, KEYBOARDS, calibration_note, keyboard_anchor, keyboard_band
 
@@ -226,23 +226,31 @@ def create_app(root=None, credentials=None):
     def recent_jobs():
         with database(root) as db:
             rows = db.execute("""
-                SELECT id, title, kind, source, state, error, warning, failed_stage, progress
+                SELECT id, title, kind, source, state, error, warning, failed_stage, progress, youtube_retries,
+                       (SELECT available_at FROM youtube_schedule WHERE id=1) AS youtube_available_at
                 FROM jobs WHERE owner=? AND kind != 'import'
-                ORDER BY created DESC, rowid DESC LIMIT 20
-            """, (session['user'],)).fetchall()
-        return [job_view(row, g.language) for row in rows]
+                AND (state NOT IN ('ready', 'failed') OR id IN (
+                    SELECT id FROM jobs WHERE owner=? AND kind != 'import' AND state IN ('ready', 'failed')
+                    ORDER BY created DESC, rowid DESC LIMIT ?
+                ))
+                ORDER BY state IN ('ready', 'failed'), CASE WHEN state IN ('ready', 'failed') THEN -rowid ELSE rowid END
+            """, (session['user'], session['user'], MAX_YOUTUBE_LINKS)).fetchall()
+        now = int(time.time())
+        return [job_view(row, g.language, now=now) for row in rows]
 
     @app.get('/convert')
     def conversion():
         return render_template('convert.html', jobs=recent_jobs(), sizes=KEYBOARDS,
-                               extensions=sorted(VIDEO_EXTENSIONS), max_upload=MAX_UPLOAD_MIB)
+                               extensions=sorted(VIDEO_EXTENSIONS), max_upload=MAX_UPLOAD_MIB,
+                               max_links=MAX_YOUTUBE_LINKS)
 
     @app.get('/jobs')
     def jobs_status():
         jobs = recent_jobs()
         if request.accept_mimetypes.best == 'text/html':
             return render_template('job_list.html', jobs=jobs)
-        return jsonify([{**job, 'label': translate(STATES[job['state']], g.language)} for job in jobs])
+        return jsonify([{**job, 'label': translate('En pause' if job['wait'] else STATES[job['state']], g.language)}
+                        for job in jobs])
 
     @app.post('/convert')
     def submit_job():
@@ -254,7 +262,6 @@ def create_app(root=None, credentials=None):
         anchor = request.form.get('anchor', '').strip()
         band = request.form.get('keyboard_band', '').strip()
         colors = request.form.get('colors') == '1'
-        job_id = uuid4().hex
         folder = None
         try:
             if bool(link) == bool(filename):
@@ -277,9 +284,10 @@ def create_app(root=None, credentials=None):
                 except ArgumentTypeError as err:
                     raise ValueError('Indique le haut et le bas du clavier, par exemple 222:450 ou 30.5%:62%.') from err
             if link:
-                kind, source = 'youtube', youtube_id(link)
-                title = f'Vidéo YouTube · {source}'
+                entries = [(uuid4().hex, 'youtube', source, f'Vidéo YouTube · {source}')
+                           for source in youtube_ids(link)]
             else:
+                job_id = uuid4().hex
                 original = Path(filename.replace(chr(92), '/')).name
                 extension = Path(original).suffix.lower()
                 if extension not in VIDEO_EXTENSIONS:
@@ -291,11 +299,15 @@ def create_app(root=None, credentials=None):
                 upload.save(folder / source)
                 if (folder / source).stat().st_size == 0:
                     raise ValueError('Le fichier vidéo est vide.')
+                entries = [(job_id, kind, source, title)]
             with database(root) as db:
-                db.execute("""
+                db.executemany("""
                     INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (job_id, session['user'], kind, source, title, keys, colors, lowest, anchor, band))
+                """, ((entry_id, session['user'], kind, source, title, keys, colors, lowest, anchor, band)
+                      for entry_id, kind, source, title in entries))
+        except YouTubeListError as err:
+            flash(translate(str(err), g.language, **err.values), 'error')
         except ValueError as err:
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)
@@ -305,7 +317,10 @@ def create_app(root=None, credentials=None):
                 shutil.rmtree(folder, ignore_errors=True)
             raise
         else:
-            flash('Vidéo ajoutée à la file de conversion.', 'success')
+            message = 'Vidéo ajoutée à la file de conversion.' if len(entries) == 1 else translate(
+                '{count} vidéos ajoutées à la file de conversion.', g.language, count=len(entries)
+            )
+            flash(message, 'success')
         return redirect(url_for('conversion'), code=303)
 
     def find_song(job_id):

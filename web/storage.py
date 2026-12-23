@@ -23,10 +23,15 @@ CREATE TABLE IF NOT EXISTS jobs (
     warning TEXT,
     progress TEXT,
     failed_stage TEXT,
+    youtube_retries INTEGER NOT NULL DEFAULT 0,
     created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, created);
 CREATE UNIQUE INDEX IF NOT EXISTS imports_source ON jobs(source) WHERE kind = 'import';
+CREATE TABLE IF NOT EXISTS youtube_schedule (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    available_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS usage (
     job_id TEXT NOT NULL REFERENCES jobs(id),
     username TEXT NOT NULL,
@@ -87,6 +92,8 @@ def initialize(root):
             db.execute('ALTER TABLE jobs ADD COLUMN failed_stage TEXT')
         if 'keyboard_band' not in columns:
             db.execute("ALTER TABLE jobs ADD COLUMN keyboard_band TEXT NOT NULL DEFAULT ''")
+        if 'youtube_retries' not in columns:
+            db.execute('ALTER TABLE jobs ADD COLUMN youtube_retries INTEGER NOT NULL DEFAULT 0')
 
 
 def safe_title(text):
