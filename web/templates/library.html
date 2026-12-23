@@ -6,7 +6,8 @@
     <h1>{{ t('Bibliothèque') }}</h1>
     {% if songs %}<a class="primary" href="{{ url_for('conversion') }}">+ {{ t('Convertir une vidéo') }}</a>{% endif %}
   </div>
-  <section aria-label="{{ t('Morceaux MIDI') }}" data-library-list data-username="{{ username }}" data-symplethesia-bridge="1">
+  <section aria-label="{{ t('Morceaux MIDI') }}" data-library-list data-username="{{ username }}"
+           data-midiano-url="{{ midiano_url }}" data-symplethesia-bridge="1">
     <div class="toolbar" {% if not songs %}hidden{% endif %}>
       <label class="search"><span class="sr-only">{{ t('Rechercher un morceau') }}</span>
         <input data-search type="search" placeholder="{{ t('Rechercher un morceau…') }}" autocomplete="off">
@@ -57,12 +58,27 @@
                   <span class="download-icon" aria-hidden="true"></span>
                 </button>
               </form>
-              <button class="quiet player-link" type="button" data-player title="{{ t('Ouvrir ce MIDI dans Symplethesia') }}">
+              <button class="quiet player-link" type="button" data-midiano="{{ url_for('midiano_link', job_id=song.id) }}"
+                      aria-controls="midiano-help-{{ song.id }}" aria-expanded="false" title="{{ t('Ouvrir ce MIDI dans Midiano') }}">
+                Midiano <span aria-hidden="true">↗</span>
+              </button>
+              <button class="quiet player-link" type="button" data-player aria-controls="symplethesia-help-{{ song.id }}"
+                      aria-expanded="false" title="{{ t('Ouvrir ce MIDI dans Symplethesia') }}">
                 Symplethesia <span aria-hidden="true">↗</span>
               </button>
             </div>
           </div>
           <p class="hint action-status" data-action-status aria-live="polite" hidden></p>
+          <div class="player-help" data-player-help="midiano" id="midiano-help-{{ song.id }}" hidden>
+            <p class="hint">{{ t('Si le morceau ne s’ouvre pas dans Midiano, réponds à la demande d’accès au réseau local si ton navigateur l’affiche, ou télécharge le MIDI et importe-le dans le lecteur.') }}</p>
+            <a class="quiet" href="{{ midiano_url }}" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Midiano seul') }} ↗</a>
+          </div>
+          <div class="player-help" data-player-help="symplethesia" id="symplethesia-help-{{ song.id }}" hidden>
+            <p class="hint">{{ t('Le module Firefox ouvre le morceau automatiquement. Tu peux aussi télécharger le MIDI puis l’importer dans Symplethesia.') }}</p>
+            <a class="quiet" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Symplethesia seul') }} ↗</a>
+            <a class="quiet" href="https://github.com/ZA512/ytpiano2sheet#play-directly-in-symplethesia-with-firefox"
+               target="_blank" rel="noopener noreferrer">{{ t('Installer le module Firefox') }} ↗</a>
+          </div>
           <details class="song-details">
             <summary class="quiet song-icon-button" title="{{ warning or t('Détails du morceau') }}">
               <span class="sr-only">{{ t('Détails du morceau avec avertissement d’octave' if warning else 'Détails du morceau') }}</span><span aria-hidden="true">⋯</span>

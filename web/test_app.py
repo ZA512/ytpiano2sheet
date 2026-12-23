@@ -20,7 +20,7 @@ import numpy as np
 from werkzeug.security import generate_password_hash
 
 from test_ytpiano2sheet import FPS, H, NOTES, TOP, W, frame
-from web.app import create_app
+from web.app import MIDIANO_ORIGIN, create_app
 from web.backup import backup_library
 from web.manage import add_user, rebuild_library
 from web.song_metadata import backfill_song_metadata, song_metadata_path
@@ -306,6 +306,47 @@ class FamilyAppTest(unittest.TestCase):
         with database(self.root) as db:
             queued = db.execute("SELECT kind, source, state FROM jobs").fetchone()
         self.assertEqual(tuple(queued), ('youtube', video_id, 'queued'))
+
+    def test_midiano_link_serves_one_midi_without_requiring_browser_session(self):
+        alice = self.sign_in('alice')
+        job_id = 'midiano-song'
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES (?, 'alice', 'import', 'test-hash', 'Étude familiale', '61', 0, 'ready')
+            """, (job_id,))
+            db.execute("INSERT INTO hand_choices VALUES (?, 'alice', 0, 'left')", (job_id,))
+        midi = mido.MidiFile()
+        midi.add_track().append(mido.Message('note_on', note=60))
+        midi.save(self.root / 'midi' / f'{job_id}.mid')
+        self.assertIn('Ouvrir Symplethesia seul', alice.get('/').text)
+        self.assertIn('Ouvrir ce MIDI dans Midiano', alice.get('/').text)
+
+        endpoint = f'/songs/{job_id}/midiano'
+        player = self.app.test_client()
+        self.assertEqual(player.post(endpoint).status_code, 302)
+        self.assertEqual(alice.post(endpoint).status_code, 400)
+        path = self.post(alice, endpoint).get_json()['path']
+        self.assertEqual(player.get(path).status_code, 404)
+        self.assertEqual(player.get(path, headers={'Origin': 'https://other.example'}).status_code, 404)
+        cors = {'Origin': MIDIANO_ORIGIN}
+        preflight = player.options(path, headers={**cors, 'Access-Control-Request-Method': 'GET'})
+        self.assertEqual(preflight.status_code, 204)
+        self.assertEqual(preflight.headers['Access-Control-Allow-Origin'], MIDIANO_ORIGIN)
+
+        with player.get(path, headers=cors) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, 'audio/midi')
+            self.assertEqual(response.headers['Access-Control-Allow-Origin'], MIDIANO_ORIGIN)
+            self.assertIn('no-store', response.headers['Cache-Control'])
+            self.assertEqual(mido.MidiFile(file=BytesIO(response.data)).tracks[0].name, 'Left hand')
+        self.assertEqual(player.get(path, headers=cors).status_code, 404)
+
+        expired = self.post(alice, endpoint).get_json()['path']
+        with database(self.root) as db:
+            self.assertEqual(tuple(db.execute('SELECT username, opens FROM usage').fetchone()), ('alice', 1))
+            db.execute('UPDATE midiano_links SET expires_at=0')
+        self.assertEqual(player.get(expired, headers=cors).status_code, 404)
 
     def test_youtube_list_validates_before_adding_and_preserves_order(self):
         alice = self.sign_in('alice')

@@ -114,6 +114,13 @@ if (library && library.querySelector("[data-search]")) {
     element.hidden = !message;
   }
 
+  function showPlayerHelp(entry, player) {
+    for (const help of entry.querySelectorAll("[data-player-help]")) {
+      help.hidden = help.dataset.playerHelp !== player;
+      entry.querySelector(`[aria-controls="${help.id}"]`).setAttribute("aria-expanded", String(!help.hidden));
+    }
+  }
+
   function recordOpen(entry) {
     const opens = Number(entry.dataset.opens) + 1;
     const total = Number(entry.dataset.total) + 1;
@@ -183,10 +190,12 @@ if (library && library.querySelector("[data-search]")) {
   }
 
   async function playInSymplethesia(entry, button) {
+    status(entry, "");
     if (library.dataset.symplethesiaReady !== "1") {
-      status(entry, t("Active le module Piano en famille dans Firefox pour ouvrir ce morceau."));
+      showPlayerHelp(entry, button.getAttribute("aria-expanded") === "true" ? null : "symplethesia");
       return;
     }
+    showPlayerHelp(entry, null);
     button.disabled = true;
     status(entry, t("Ouverture dans Symplethesia…"));
     try {
@@ -200,6 +209,33 @@ if (library && library.querySelector("[data-search]")) {
       }
     } catch (error) {
       status(entry, error.message);
+      showPlayerHelp(entry, "symplethesia");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function playInMidiano(entry, button) {
+    showPlayerHelp(entry, "midiano");
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) {
+      status(entry, t("Autorise l’ouverture d’un nouvel onglet et réessaie."));
+      return;
+    }
+    tab.opener = null;
+    button.disabled = true;
+    status(entry, "");
+    try {
+      const response = await fetch(button.dataset.midiano, { method: "POST", headers: { "X-CSRF-Token": csrf } });
+      if (!response.ok || response.redirected) throw new Error(t("Impossible de préparer le MIDI pour Midiano."));
+      const { path } = await response.json();
+      const destination = new URL(library.dataset.midianoUrl);
+      destination.searchParams.set("songUrl", new URL(path, location.href).href);
+      destination.searchParams.set("songName", entry.dataset.title);
+      tab.location.replace(destination.href);
+    } catch {
+      tab.close();
+      status(entry, t("Impossible de préparer le MIDI pour Midiano."));
     } finally {
       button.disabled = false;
     }
@@ -264,6 +300,8 @@ if (library && library.querySelector("[data-search]")) {
     });
     const player = entry.querySelector("[data-player]");
     player.addEventListener("click", () => playInSymplethesia(entry, player));
+    const midiano = entry.querySelector("[data-midiano]");
+    midiano.addEventListener("click", () => playInMidiano(entry, midiano));
 
     const share = entry.querySelector("[data-share]");
     if (!shareSupported) continue;

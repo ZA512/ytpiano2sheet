@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS auth_settings (
     name TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS midiano_links (
+    token TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
 """
 
 

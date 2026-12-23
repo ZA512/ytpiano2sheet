@@ -118,7 +118,7 @@ summary { color: var(--muted); font-size: .87rem; font-weight: 650; }
   --song-edge: 14px;
   --song-block: 4px;
   --song-control: 32px;
-  --song-columns: minmax(0, 1fr) clamp(6rem, 13vw, 9rem) 6.7rem 11.25rem;
+  --song-columns: minmax(0, 1fr) clamp(6rem, 13vw, 9rem) 6.7rem 16.25rem;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -188,6 +188,8 @@ summary { color: var(--muted); font-size: .87rem; font-weight: 650; }
 .hands .secondary { width: fit-content; }
 .swatch { display: inline-block; vertical-align: middle; width: 13px; height: 13px; margin-right: 7px; background: #abaea7; border-radius: 3px; }
 .action-status { margin-block: .2rem; }
+.player-help { margin-block: .4rem; padding: .55rem .7rem; border-radius: 7px; background: var(--canvas); }
+.player-help .quiet { min-height: 32px; margin-top: .2rem; padding: .2rem .45rem; }
 @media (max-width: 740px) {
   .song-table { --song-edge: 10px; --song-control: 36px; --song-block: 5px; }
   .song-table-head { display: none; }

@@ -31,6 +31,8 @@ STATES = {
 }
 MAX_UPLOAD_MIB = 512
 PUBLIC_AUTH_PAGES = {'login', 'setup_account'}
+MIDIANO_ORIGIN = 'https://app.midiano.com'
+MIDIANO_LINK_TTL = 120
 
 
 def create_app(root=None, credentials=None):
@@ -62,13 +64,14 @@ def create_app(root=None, credentials=None):
             'csrf': session.get('csrf', ''), 'username': session.get('user'), 'song_filename': song_filename,
             'language': g.language, 't': partial(translate, language=g.language),
             'messages': browser_messages(g.language),
+            'midiano_url': MIDIANO_ORIGIN + '/',
         }
 
     @app.before_request
     def protect():
         g.language = preferred_language(request.accept_languages)
         endpoint = request.endpoint
-        if endpoint in (None, 'health', 'static'):
+        if endpoint in (None, 'health', 'static', 'midiano_file'):
             return
         if endpoint not in PUBLIC_AUTH_PAGES and session.get('user') not in allowed_users:
             if 'user' in session:
@@ -360,20 +363,16 @@ def create_app(root=None, credentials=None):
             abort(404, 'Ce MIDI est introuvable.')
         return song
 
-    def count_open(job_id):
-        with database(root) as db:
-            db.execute("""
-                INSERT INTO usage(job_id, username, opens) VALUES (?, ?, 1)
-                ON CONFLICT(job_id, username) DO UPDATE SET opens=opens+1
-            """, (job_id, session['user']))
+    def count_open(db, job_id, username):
+        db.execute("""
+            INSERT INTO usage(job_id, username, opens) VALUES (?, ?, 1)
+            ON CONFLICT(job_id, username) DO UPDATE SET opens=opens+1
+        """, (job_id, username))
 
-    @app.post('/songs/<job_id>/file')
-    def song_file(job_id):
-        song = find_song(job_id)
+    def midi_response(db, song, username, *, attachment):
         path = midi_file(root, song)
-        with database(root) as db:
-            overrides = db.execute('SELECT track, hand FROM hand_choices WHERE job_id=? AND username=?',
-                                   (job_id, session['user'])).fetchall()
+        overrides = db.execute('SELECT track, hand FROM hand_choices WHERE job_id=? AND username=?',
+                               (song['id'], username)).fetchall()
         contents = path
         if overrides:
             midi = mido.MidiFile(path)
@@ -385,16 +384,63 @@ def create_app(root=None, credentials=None):
             contents = io.BytesIO()
             midi.save(file=contents)
             contents.seek(0)
-        response = send_file(contents, as_attachment=True, download_name=song_filename(song),
-                             mimetype='audio/midi', conditional=False)
-        if request.form.get('share') != '1':
-            count_open(job_id)
+        return send_file(contents, as_attachment=attachment, download_name=song_filename(song),
+                         mimetype='audio/midi', conditional=False)
+
+    @app.post('/songs/<job_id>/file')
+    def song_file(job_id):
+        song = find_song(job_id)
+        username = session['user']
+        with database(root) as db:
+            response = midi_response(db, song, username, attachment=True)
+            if request.form.get('share') != '1':
+                count_open(db, job_id, username)
+        return response
+
+    @app.post('/songs/<job_id>/midiano')
+    def midiano_link(job_id):
+        song = find_song(job_id)
+        now = int(time.time())
+        token = secrets.token_urlsafe(24)
+        with database(root) as db:
+            db.execute('DELETE FROM midiano_links WHERE expires_at <= ?', (now,))
+            db.execute('INSERT INTO midiano_links(token, job_id, username, expires_at) VALUES (?, ?, ?, ?)',
+                       (token, job_id, session['user'], now + MIDIANO_LINK_TTL))
+        return jsonify(path=url_for('midiano_file', token=token, filename=song_filename(song)))
+
+    @app.route('/player/midiano/<token>/<filename>', methods=['GET', 'OPTIONS'], provide_automatic_options=False)
+    def midiano_file(token, filename):
+        if request.headers.get('Origin') != MIDIANO_ORIGIN:
+            abort(404)
+        if request.method == 'OPTIONS':
+            return '', 204, {
+                'Access-Control-Allow-Origin': MIDIANO_ORIGIN,
+                'Access-Control-Allow-Methods': 'GET',
+                'Access-Control-Allow-Private-Network': 'true',
+            }
+        if request.method != 'GET':
+            abort(405)
+        with database(root) as db:
+            link = db.execute("""
+                DELETE FROM midiano_links WHERE token=? AND expires_at>?
+                RETURNING job_id, username
+            """, (token, int(time.time()))).fetchone()
+            if link is None or link['username'] not in allowed_users:
+                abort(404)
+            song = find_song(link['job_id'])
+            if filename != song_filename(song):
+                abort(404)
+            response = midi_response(db, song, link['username'], attachment=False)
+            count_open(db, song['id'], link['username'])
+        response.headers['Access-Control-Allow-Origin'] = MIDIANO_ORIGIN
+        response.vary.add('Origin')
         return response
 
     @app.post('/songs/<job_id>/opened')
     def opened(job_id):
         find_song(job_id)
-        count_open(job_id)
+        with database(root) as db:
+            count_open(db, job_id, session['user'])
         return '', 204
 
     @app.post('/songs/<job_id>/favorite')

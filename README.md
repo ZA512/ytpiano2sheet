@@ -56,7 +56,8 @@ docker compose up -d --wait
 - Other download errors appear in **My conversions**. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics, or use the upload form with a video file you have permission to use.
 - If the video shows two keyboards, set **Calibration settings → Keyboard band** to the strike line and the bottom edge of the keyboard to read. For example, `30.5%:62%` measures both positions from the top of the original frame.
 - Use **⋯** next to a song to check octave warnings, assign each color track to a hand or share the MIDI on devices that support file sharing. Hand assignments affect the MIDI opened or downloaded by the account that saved them.
-- Use the **Symplethesia** button to send a MIDI directly to the player in desktop Firefox with the extension below.
+- **Midiano** opens the selected MIDI in the web player without an extension. Midiano fetches it directly from your library using a link that expires after two minutes and can be used once. If your browser requests local network access, allow it for Midiano. If direct loading is blocked, use the download button and open the file in Midiano. [Midiano file and URL support](https://midiano.com/settings/)
+- **Symplethesia** opens the selected MIDI directly in desktop Firefox with the extension below. Without the extension, the button shows the installation guide and a link to the player for manual MIDI import. [Symplethesia web player](https://app.symplethesia.com/)
 
 To import existing MIDI files, mount their directory read-only for a one-time import.
 
@@ -76,7 +77,7 @@ For local builds on Linux, set `APP_UID` and `APP_GID` before building if your a
 ### Play directly in Symplethesia with Firefox
 
 1. Open `about:debugging#/runtime/this-firefox` in desktop Firefox.
-2. Select **Load Temporary Add-on** and open the [extension manifest](firefox-extension/manifest.json) from this repository.
+2. Download or clone this repository. In Firefox, select **Load Temporary Add-on** and open the [extension manifest](firefox-extension/manifest.json) from the extracted or cloned folder.
 3. Reload the library. For addresses other than `http://localhost` and `http://127.0.0.1`, click the extension icon while on the library page and grant access to its address.
 4. Click **Symplethesia** beside a song. The extension sends the MIDI to the import wizard and attempts to start playback. If Firefox blocks autoplay, press **Play** in Symplethesia or [allow autoplay for that site](https://support.mozilla.org/en-US/kb/block-autoplay).
 

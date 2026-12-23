@@ -49,6 +49,14 @@ ENGLISH = {
     'Favori': 'Favorite',
     'Télécharger le MIDI': 'Download MIDI',
     'Ouvrir ce MIDI dans Symplethesia': 'Open this MIDI in Symplethesia',
+    'Ouvrir ce MIDI dans Midiano': 'Open this MIDI in Midiano',
+    'Ouvrir Midiano seul': 'Open Midiano on its own',
+    'Ouvrir Symplethesia seul': 'Open Symplethesia on its own',
+    'Installer le module Firefox': 'Install the Firefox extension',
+    'Si le morceau ne s’ouvre pas dans Midiano, réponds à la demande d’accès au réseau local si ton navigateur l’affiche, ou télécharge le MIDI et importe-le dans le lecteur.':
+        'If the song does not open in Midiano, allow local network access if your browser prompts you, or download the MIDI and import it into the player.',
+    'Le module Firefox ouvre le morceau automatiquement. Tu peux aussi télécharger le MIDI puis l’importer dans Symplethesia.':
+        'The Firefox extension opens the song automatically. You can also download the MIDI and import it into Symplethesia.',
     'Détails du morceau': 'Song details',
     'Détails du morceau avec avertissement d’octave': 'Song details with octave warning',
     'Partager le MIDI': 'Share MIDI',
@@ -174,8 +182,8 @@ ENGLISH_BROWSER = {
     'Le MIDI n’a pas pu être lu.': 'Could not read the MIDI file.',
     'Symplethesia n’a pas confirmé l’ouverture.': 'Symplethesia did not confirm that the file opened.',
     'Symplethesia ne répond pas.': 'Symplethesia is not responding.',
-    'Active le module Piano en famille dans Firefox pour ouvrir ce morceau.':
-        'Enable the Family Piano extension in Firefox to open this song.',
+    'Autorise l’ouverture d’un nouvel onglet et réessaie.': 'Allow the new tab to open and try again.',
+    'Impossible de préparer le MIDI pour Midiano.': 'Could not prepare the MIDI for Midiano.',
     'Ouverture dans Symplethesia…': 'Opening in Symplethesia…',
     'Morceau ouvert. Appuie sur Lecture dans l’onglet Symplethesia.': 'Song opened. Press Play in the Symplethesia tab.',
     'Téléchargement impossible. Recharge la page et réessaie.': 'Download failed. Reload the page and try again.',
