@@ -1,0 +1,97 @@
+import { lowerBound } from "./practice-engine.mjs";
+
+const BLACK = new Set([1, 3, 6, 8, 10]);
+const PITCH_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+const PALETTE = { left: "#f1b66c", right: "#78d2b7" };
+
+export function noteName(pitch) {
+  return PITCH_NAMES[pitch % 12] + (Math.floor(pitch / 12) - 1);
+}
+
+export class PianoView {
+  constructor(canvas, notes) {
+    this.canvas = canvas;
+    this.notes = notes;
+    this.longest = notes.reduce((duration, note) => Math.max(duration, note.end - note.start), 0);
+    const lowest = notes.reduce((pitch, note) => Math.min(pitch, note.pitch), 48);
+    const highest = notes.reduce((pitch, note) => Math.max(pitch, note.pitch), 72);
+    const first = Math.max(lowest < 21 ? 0 : 21, Math.floor(lowest / 12) * 12);
+    const last = Math.min(highest > 108 ? 127 : 108, Math.ceil((highest + 1) / 12) * 12);
+    this.keys = [];
+    this.widthInKeys = 0;
+    for (let pitch = first; pitch <= last; pitch++) {
+      const black = BLACK.has(pitch % 12);
+      this.keys.push({ pitch, black, x: this.widthInKeys - (black ? 0.31 : 0), width: black ? 0.62 : 1 });
+      if (!black) this.widthInKeys++;
+    }
+    this.keyForPitch = new Map(this.keys.map(key => [key.pitch, key]));
+    this.context = canvas.getContext("2d");
+  }
+
+  position(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * this.widthInKeys / rect.width;
+    const y = event.clientY - rect.top;
+    const bottom = Math.min(54, rect.height * 0.16);
+    if (y < rect.height - bottom || y > rect.height) return null;
+    const within = key => x >= key.x && x < key.x + key.width;
+    const black = y < rect.height - bottom * 0.36 ? this.keys.find(key => key.black && within(key)) : null;
+    return (black ?? this.keys.find(key => !key.black && within(key)))?.pitch ?? null;
+  }
+
+  draw(position, pressed, expected) {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    if (!w || !h) return;
+    const scale = window.devicePixelRatio || 1;
+    if (this.canvas.width !== Math.round(w * scale) || this.canvas.height !== Math.round(h * scale)) {
+      this.canvas.width = Math.round(w * scale);
+      this.canvas.height = Math.round(h * scale);
+    }
+    const ctx = this.context;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.fillStyle = "#1c2a23";
+    ctx.fillRect(0, 0, w, h);
+    const keyHeight = Math.min(54, h * 0.16);
+    const strike = h - keyHeight;
+    const unit = w / this.widthInKeys;
+    const ahead = 3.2;
+    const pixelsPerSecond = strike / ahead;
+    ctx.fillStyle = "#31433a";
+    for (const key of this.keys) {
+      if (key.pitch % 12 === 0) ctx.fillRect(key.x * unit, 0, 1, strike);
+    }
+
+    const active = new Map();
+    const first = lowerBound(this.notes, position - this.longest, note => note.start);
+    for (let index = first; index < this.notes.length; index++) {
+      const note = this.notes[index];
+      if (note.start > position + ahead) break;
+      if (note.end <= position) continue;
+      const key = this.keyForPitch.get(note.pitch);
+      if (!key) continue;
+      if (note.start <= position) active.set(note.pitch, PALETTE[note.hand]);
+      const top = Math.max(0, strike - (note.end - position) * pixelsPerSecond);
+      const bottom = Math.min(strike, strike - (note.start - position) * pixelsPerSecond);
+      ctx.fillStyle = PALETTE[note.hand];
+      ctx.fillRect(key.x * unit + 1, top, Math.max(1, key.width * unit - 2), Math.max(1, bottom - top));
+    }
+
+    ctx.fillStyle = "#d2e4d6";
+    ctx.fillRect(0, strike - 2, w, 2);
+    const drawKey = key => {
+      const x = key.x * unit;
+      const height = key.black ? keyHeight * 0.64 : keyHeight;
+      ctx.fillStyle = pressed.has(key.pitch) ? "#78d2b7" : expected.includes(key.pitch) ? "#f1b66c"
+        : (active.get(key.pitch) ?? (key.black ? "#18231e" : "#f7f6ed"));
+      ctx.fillRect(x, strike, key.width * unit - 0.6, height);
+      if (key.pitch % 12 === 0 && unit >= 11) {
+        ctx.fillStyle = "#405448";
+        ctx.font = "10px sans-serif";
+        ctx.fillText(noteName(key.pitch), x + 1, h - 5);
+      }
+    };
+    this.keys.filter(key => !key.black).forEach(drawKey);
+    this.keys.filter(key => key.black).forEach(drawKey);
+  }
+}

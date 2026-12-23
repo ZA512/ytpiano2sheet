@@ -47,6 +47,8 @@
               </span>
             </div>
             <div class="song-actions">
+              <a class="quiet player-link local-player-link" href="{{ url_for('practice', job_id=song.id) }}"
+                 title="{{ t('Travailler ce morceau dans le lecteur local') }}">{{ t('Jouer') }}</a>
               <form method="post" action="{{ url_for('favorite', job_id=song.id) }}" data-favorite-form>
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <button type="submit" class="quiet song-icon-button favorite" aria-pressed="{{ 'true' if song.favorite else 'false' }}"

@@ -56,6 +56,7 @@ docker compose up -d --wait
 - Other download errors appear in **My conversions**. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics, or use the upload form with a video file you have permission to use.
 - If the video shows two keyboards, set **Calibration settings → Keyboard band** to the strike line and the bottom edge of the keyboard to read. For example, `30.5%:62%` measures both positions from the top of the original frame.
 - Use **⋯** next to a song to check octave warnings, assign each color track to a hand or share the MIDI on devices that support file sharing. Hand assignments affect the MIDI opened or downloaded by the account that saved them.
+- **Play** opens the built-in piano player directly from the library.
 - **Midiano** opens the selected MIDI using a single-use link that expires after two minutes. Your library reports when Midiano has fetched the file. Some browsers block an HTTPS player from fetching an HTTP file on your local network. If Midiano stays on **Song Library**, use **Download MIDI and open Midiano**, then choose the file with **File**. [Midiano file and URL support](https://midiano.com/settings/) · [Browser local network access](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Local_network_access)
 - **Symplethesia** opens the selected MIDI directly in desktop Firefox with the extension below. Without the extension, use **Download MIDI and open Symplethesia**, then choose the file with **Open file** in the player. [Symplethesia web player](https://app.symplethesia.com/)
 
@@ -73,6 +74,14 @@ The app writes a `<file>.mid.song.json` next to each new MIDI with its display t
 The worker takes one consistent SQLite snapshot per UTC day in `backups/` under the data directory. It keeps the last seven days and the newest snapshot from each of the last six calendar months. A snapshot selected by both rules is stored once.
 
 For local builds on Linux, set `APP_UID` and `APP_GID` before building if your account uses numeric IDs other than 1000. `YTPIANO2SHEET_BIND` and `YTPIANO2SHEET_PORT` control where the service listens on the host. If you serve it over HTTPS through a reverse proxy, set `YTPIANO2SHEET_HTTPS=1` for secure session cookies.
+
+### Practice with the built-in player
+
+- Choose **Listen** to hear the song, or a practice mode to wait for the notes you play. The player advances when all notes of the expected chord are held. In single-hand mode it plays the other hand. Use **⋯** in the library to change track assignments for your account.
+- Move the position slider and mark **Start A** and **End B** to repeat a section. Use **Loop A–B** to toggle the loop and the speed selector to slow down the song.
+- Use the on-screen piano or select **MIDI keyboard** after connecting a USB keyboard or pairing a Bluetooth MIDI keyboard with your device. If the browser offers **Bluetooth MIDI**, you can pair a BLE MIDI keyboard directly from the player.
+
+On Unraid, use an HTTPS address with a certificate trusted by your devices for MIDI and Bluetooth access. Set `YTPIANO2SHEET_HTTPS=1` when you serve the app through your HTTPS reverse proxy. MIDI and Bluetooth availability depends on the browser and operating system. Playback and the on-screen piano work without an external player or browser extension. [Web MIDI compatibility](https://developer.mozilla.org/en-US/docs/Web/API/Web_MIDI_API#browser_compatibility) · [Web Bluetooth compatibility](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API#browser_compatibility)
 
 ### Play directly in Symplethesia with Firefox
 

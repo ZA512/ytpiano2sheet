@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}{{ song.title }} · {{ t('Jouer') }}{% endblock %}
+{% block shell %}practice-shell{% endblock %}
+{% block content %}
+<section class="practice" data-practice data-notes="{{ url_for('practice_notes', job_id=song.id) }}"
+         data-opened="{{ url_for('opened', job_id=song.id) }}">
+  <header class="practice-heading">
+    <a class="quiet" href="{{ url_for('library', _anchor='song-' + song.id) }}">← {{ t('Bibliothèque') }}</a>
+    <h1>{{ song.title }}</h1>
+  </header>
+  <div class="practice-board">
+    <canvas data-piano aria-label="{{ t('Piano interactif et notes descendantes') }}"></canvas>
+    <p class="practice-status" data-practice-status role="status">{{ t('Chargement du MIDI…') }}</p>
+  </div>
+  <div class="panel practice-controls">
+    <div class="practice-transport">
+      <button class="primary" type="button" data-play disabled>{{ t('Lecture') }}</button>
+      <label class="sr-only" for="practice-position">{{ t('Position dans le morceau') }}</label>
+      <input id="practice-position" data-position type="range" min="0" max="0" step="0.01" value="0" disabled>
+      <output data-time>0:00 / 0:00</output>
+    </div>
+    <div class="practice-options">
+      <label>{{ t('Mode') }}
+        <select data-mode>
+          <option value="listen">{{ t('Écouter') }}</option>
+          <option value="both">{{ t('Attendre les deux mains') }}</option>
+          <option value="left">{{ t('Travailler la main gauche') }}</option>
+          <option value="right">{{ t('Travailler la main droite') }}</option>
+        </select>
+      </label>
+      <label>{{ t('Vitesse') }}
+        <select data-speed>
+          <option value=".25">25 %</option><option value=".5">50 %</option>
+          <option value=".75">75 %</option><option value="1" selected>100 %</option>
+          <option value="1.25">125 %</option><option value="1.5">150 %</option>
+        </select>
+      </label>
+      <div class="practice-loop">
+        <button class="secondary" type="button" data-loop-start disabled>{{ t('Début A') }}</button>
+        <button class="secondary" type="button" data-loop-end disabled>{{ t('Fin B') }}</button>
+        <button class="secondary" type="button" data-loop aria-pressed="false" disabled>{{ t('Boucle A–B') }}</button>
+        <output data-loop-range aria-live="polite">A — · B —</output>
+      </div>
+    </div>
+    <div class="practice-input">
+      <button class="secondary" type="button" data-connect>{{ t('Clavier MIDI') }}</button>
+      <button class="secondary" type="button" data-bluetooth hidden>{{ t('Bluetooth MIDI') }}</button>
+      <label class="sr-only" for="practice-port">{{ t('Entrée MIDI') }}</label>
+      <select id="practice-port" data-midi-port hidden></select>
+      <p class="hint" data-input-status role="status">{{ t('Tu peux aussi jouer sur le piano à l’écran.') }}</p>
+    </div>
+  </div>
+</section>
+<script type="module" src="{{ url_for('static', filename='practice.mjs') }}"></script>
+{% endblock %}

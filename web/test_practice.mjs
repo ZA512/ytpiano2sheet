@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PracticeTransport, bluetoothKeys, midiKey } from "./static/practice-engine.mjs";
+
+function note(start, pitch, hand = "right", end = start + 0.3) {
+  return { start, end, pitch, hand, velocity: 80 };
+}
+
+test("practice waits for every note in a chord and a fresh press on a repetition", () => {
+  const song = new PracticeTransport([note(1, 60), note(1.02, 64), note(1.2, 60)]);
+  song.mode = "both";
+  song.play();
+  song.advance(1.1);
+  assert.equal(song.position, 1);
+  song.press(60);
+  assert.deepEqual(song.expected, [60, 64]);
+  song.advance(0.5);
+  assert.equal(song.position, 1);
+  song.release(60);
+  song.press(64);
+  assert.deepEqual(song.expected, [60, 64]);
+  song.press(60);
+  assert.deepEqual(song.expected, []);
+  song.advance(0.5);
+  assert.equal(song.position, 1.2);
+  assert.deepEqual(song.expected, [60]);
+  song.release(60);
+  song.press(60);
+  assert.deepEqual(song.expected, []);
+});
+
+test("single-hand practice plays the other hand as accompaniment", () => {
+  const bass = note(0, 48, "left");
+  const song = new PracticeTransport([bass, note(0, 60)]);
+  song.mode = "right";
+  song.speed = 0.5;
+  song.play();
+  assert.deepEqual(song.advance(0.1).notes, [bass]);
+  assert.deepEqual(song.expected, [60]);
+  song.press(60);
+  song.advance(0.2);
+  assert.equal(song.position, 0.1);
+});
+
+test("the loop starts at A and excludes notes from B onward, even within a chord", () => {
+  const song = new PracticeTransport([
+    note(0.49, 48), note(0.5, 60), note(0.99, 64), note(1, 67), note(1.25, 72),
+  ]);
+  song.loop = { start: 0.5, end: 1 };
+  song.play();
+  assert.equal(song.position, 0.5);
+  assert.deepEqual(song.advance(0.1).notes.map(item => item.pitch), [60]);
+  assert.deepEqual(song.advance(0.395).notes, [note(0.99, 64, "right", 1)]);
+  assert.deepEqual(song.advance(0.1), { notes: [], looped: true });
+  assert.equal(song.position, 0.5);
+  assert.deepEqual(song.advance(0.1).notes.map(item => item.pitch), [60]);
+});
+
+test("Web MIDI and Bluetooth MIDI decode note-on, note-off and running status", () => {
+  assert.deepEqual(midiKey([0x92, 60, 84]), { pitch: 60, velocity: 84 });
+  assert.deepEqual(midiKey([0x83, 60, 70]), { pitch: 60, velocity: 0 });
+  assert.equal(midiKey([0xb0, 64, 127]), null);
+  assert.equal(midiKey([0x90, 60]), null);
+
+  const packet = Uint8Array.of(
+    0x80, 0x91, 0x90, 60, 84, 0x91, 64, 67, 0x92, 0x80, 60, 40, 0x92, 64, 0,
+  );
+  assert.deepEqual(bluetoothKeys(packet), [
+    { pitch: 60, velocity: 84 }, { pitch: 64, velocity: 67 },
+    { pitch: 60, velocity: 0 }, { pitch: 64, velocity: 0 },
+  ]);
+  assert.deepEqual(bluetoothKeys(Uint8Array.of(0x80, 0x80, 0x90, 60)), []);
+});

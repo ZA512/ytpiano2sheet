@@ -357,6 +357,34 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(player.get(expired['path'], headers=cors).status_code, 404)
         self.assertEqual(alice.get(expired['status']).status_code, 404)
 
+    def test_practice_loads_the_song_with_tempo_and_per_user_hand_choices(self):
+        song_id = 'practice-song'
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES (?, 'alice', 'import', 'practice', 'Étude', '61', 0, 'ready')
+            """, (song_id,))
+            db.execute("INSERT INTO hand_choices VALUES (?, 'alice', 1, 'right')", (song_id,))
+        midi = mido.MidiFile(ticks_per_beat=480)
+        midi.add_track().append(mido.MetaMessage('set_tempo', tempo=1000000, time=480))
+        notes = midi.add_track('Left hand')
+        notes.append(mido.Message('note_on', note=60, velocity=70))
+        notes.append(mido.Message('note_on', note=60, velocity=0, time=960))
+        midi.save(self.root / 'midi' / f'{song_id}.mid')
+        play = f'/songs/{song_id}/practice'
+        data = f'/songs/{song_id}/notes'
+        guest = self.app.test_client()
+        self.assertEqual(guest.get(play).status_code, 302)
+        self.assertEqual(guest.get(data).status_code, 302)
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        self.assertIn(play, alice.get('/').text)
+        self.assertIn('Boucle A–B', alice.get(play).text)
+        piano_notes = alice.get(data).get_json()['notes']
+        self.assertEqual(piano_notes, [{'start': 0, 'end': 1.5, 'pitch': 60, 'velocity': 70, 'hand': 'right'}])
+        self.assertEqual(bob.get(data).get_json()['notes'][0]['hand'], 'left')
+        self.assertEqual(alice.get('/songs/absent/notes').status_code, 404)
+
     def test_symplethesia_zip_is_configured_for_the_library_address(self):
         endpoint = '/players/symplethesia/firefox.zip'
         self.assertEqual(self.app.test_client().get(endpoint).status_code, 302)

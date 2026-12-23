@@ -22,6 +22,7 @@ from web.accounts import MAX_PASSWORD_LENGTH, auth_configuration, minimum_passwo
 from web.firefox_bundle import firefox_bundle
 from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
+from web.practice import piano_roll
 from web.source import MAX_YOUTUBE_LINKS, VIDEO_EXTENSIONS, YouTubeListError, youtube_ids
 from web.storage import data_directory, database, initialize, midi_file, safe_title, song_filename
 from ytpiano2sheet import HAND_NAMES, KEYBOARDS, calibration_note, keyboard_anchor, keyboard_band
@@ -369,6 +370,24 @@ def create_app(root=None, credentials=None):
             INSERT INTO usage(job_id, username, opens) VALUES (?, ?, 1)
             ON CONFLICT(job_id, username) DO UPDATE SET opens=opens+1
         """, (job_id, username))
+
+    @app.get('/songs/<job_id>/practice')
+    def practice(job_id):
+        return render_template('practice.html', song=find_song(job_id))
+
+    @app.get('/songs/<job_id>/notes')
+    def practice_notes(job_id):
+        song = find_song(job_id)
+        hands = {track['track']: track['hand'] for track in metadata(song)}
+        with database(root) as db:
+            hands.update((row['track'], row['hand']) for row in db.execute(
+                'SELECT track, hand FROM hand_choices WHERE job_id=? AND username=?', (job_id, session['user']),
+            ))
+        try:
+            notes = piano_roll(mido.MidiFile(midi_file(root, song)), hands)
+        except (OSError, ValueError, EOFError, ZeroDivisionError):
+            abort(400, 'Impossible de lire ce MIDI.')
+        return jsonify(notes=notes)
 
     def midi_response(db, song, username, *, attachment):
         path = midi_file(root, song)
