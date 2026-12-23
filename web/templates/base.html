@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <title>{% block title %}{{ t('Piano en famille') }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% block styles %}{% endblock %}
   <script defer src="{{ url_for('static', filename='app.js') }}"></script>
 </head>
 <body data-messages='{{ messages | tojson }}'>

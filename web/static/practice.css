@@ -1,0 +1,18 @@
+.shell.practice-shell { padding-top: 24px; }
+.practice-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .65rem 1rem; margin-bottom: .9rem; }
+.practice-heading .quiet { padding-inline: 0; }
+.practice-heading h1 { font-size: clamp(1.7rem, 4vw, 3rem); overflow-wrap: anywhere; }
+.practice-board { background: #192922; border-radius: 12px; overflow: hidden; }
+.practice-stage { position: relative; height: clamp(220px, 48vh, 540px); }
+.practice-stage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+.practice-status { color: #e4efe5; min-height: 2rem; padding: .25rem .8rem; font-size: .85rem; }
+.practice-controls { display: grid; gap: .8rem; margin-top: .7rem; }
+.practice-transport, .practice-options, .practice-input, .practice-loop {
+  display: flex; align-items: end; gap: .5rem; flex-wrap: wrap;
+}
+.practice-transport { align-items: center; flex-wrap: nowrap; padding: .5rem .7rem; margin-bottom: .7rem; }
+.practice-transport input[type="range"] { flex: 1; min-height: 0; padding: 0; accent-color: var(--green); }
+.practice-transport output, .practice-loop output { min-width: max-content; color: var(--muted); font-variant-numeric: tabular-nums; }
+.practice-loop button[aria-pressed="true"] { background: var(--soft); border-color: var(--green); }
+.practice-input { align-items: center; }
+.practice-input select { width: auto; max-width: 100%; }

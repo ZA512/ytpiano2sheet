@@ -1,5 +1,5 @@
 import { PracticeTransport, bluetoothKeys, midiKey } from "./practice-engine.mjs";
-import { PianoView, noteName } from "./practice-piano.mjs";
+import { PianoView, noteName } from "./practice-piano.mjs?v=2";
 
 const root = document.querySelector("[data-practice]");
 const select = name => root.querySelector(`[data-${name}]`);

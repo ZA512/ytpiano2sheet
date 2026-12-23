@@ -43,13 +43,17 @@ export class PianoView {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (!w || !h) return;
-    const scale = window.devicePixelRatio || 1;
-    if (this.canvas.width !== Math.round(w * scale) || this.canvas.height !== Math.round(h * scale)) {
-      this.canvas.width = Math.round(w * scale);
-      this.canvas.height = Math.round(h * scale);
+    const scale = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(w, h));
+    const width = Math.max(1, Math.round(w * scale));
+    const height = Math.max(1, Math.round(h * scale));
+    // Resize the bitmap only when CSS gives the canvas a size independent of that bitmap.
+    if ((this.canvas.width !== width || this.canvas.height !== height) &&
+        window.getComputedStyle(this.canvas).position === "absolute") {
+      this.canvas.width = width;
+      this.canvas.height = height;
     }
     const ctx = this.context;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.setTransform(this.canvas.width / w, 0, 0, this.canvas.height / h, 0, 0);
     ctx.fillStyle = "#1c2a23";
     ctx.fillRect(0, 0, w, h);
     const keyHeight = Math.min(54, h * 0.16);
