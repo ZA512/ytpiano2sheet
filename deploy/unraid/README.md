@@ -55,6 +55,18 @@ Ouvre ensuite `http://IP_DE_TON_UNRAID:8000`. Chaque membre clique sur **Premiè
 
 Si `YTPIANO2SHEET_AUTH_JSON` contient déjà des comptes, conserve sa valeur pour garder leurs mots de passe. Pour une nouvelle installation, laisse cette variable vide. Si tu utilises le module Firefox, clique une fois sur son icône depuis la bibliothèque Unraid pour autoriser cette adresse.
 
+## Sauvegardes et récupération de la bibliothèque
+
+Le service de conversion sauvegarde la base SQLite une fois par jour (UTC) dans le sous-dossier `backups/` de `YTPIANO2SHEET_DATA_DIR`. Les fichiers s’appellent `library-AAAA-MM-JJ.sqlite3`. Il conserve les sept derniers jours et la sauvegarde la plus récente de chacun des six derniers mois calendaires. Un fichier qui remplit les deux critères est conservé en un seul exemplaire.
+
+Si tu as encore les fichiers dans le sous-dossier `midi/` du répertoire de données, tu peux reconstruire le catalogue depuis le terminal d’Unraid. Pour un stack nommé `piano`, utilise cette commande.
+
+```bash
+docker exec piano-worker-1 python -m web.manage rebuild-library
+```
+
+La commande ajoute les MIDI manquants sous le propriétaire `import` en utilisant leurs noms de fichier. Elle laisse les fichiers en place et ignore les MIDI déjà référencés ou identiques à un MIDI de la bibliothèque. Une sauvegarde de la base est nécessaire pour retrouver les anciens titres qui n’apparaissent pas dans les noms de fichier, les liens YouTube, les comptes et les favoris.
+
 ## Mettre à jour après un push
 
 Si ton installation suit encore `codex-family-midi`, remplace la ligne de l’image dans ton fichier `.env` par `YTPIANO2SHEET_IMAGE=ghcr.io/za512/ytpiano2sheet:latest`. Garde tes comptes et ton chemin `appdata` dans le même fichier.

@@ -1,6 +1,7 @@
 """Run one conversion at a time and publish completed files to the library."""
 
 from collections import deque
+from datetime import UTC, datetime
 import fcntl
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,7 @@ import threading
 import time
 
 from ytpiano2sheet import VIDEO_FORMAT
+from web.backup import backup_library
 from web.job_progress import parse_progress
 from web.source import VIDEO_EXTENSIONS
 from web.storage import data_directory, database, initialize, safe_title
@@ -267,7 +270,20 @@ def main():
                 UPDATE jobs SET state='queued', progress=NULL
                 WHERE state IN ('downloading', 'converting', 'publishing')
             """)
+        last_backup_day = None
+        next_backup_check = 0
         while True:
+            now = time.monotonic()
+            today = datetime.now(UTC).date()
+            if today != last_backup_day and now >= next_backup_check:
+                next_backup_check = now + 60
+                try:
+                    snapshot = backup_library(root, today=today)
+                    last_backup_day = today
+                    if snapshot:
+                        print(f'Sauvegarde SQLite créée : {snapshot.name}', flush=True)
+                except (OSError, sqlite3.Error) as err:
+                    print(f'Sauvegarde SQLite impossible : {err}', file=sys.stderr, flush=True)
             if not process_one(root):
                 time.sleep(1)
 

@@ -51,6 +51,7 @@ docker compose up -d --wait
 ### Convert and play
 
 - **Convert** accepts up to 100 YouTube links, one per line, or a video upload of up to 512 MiB. A list uses the same keyboard and calibration settings for all its videos.
+- The app checks each YouTube video ID against the shared library and queue before contacting YouTube. Existing MIDI files and pending videos are skipped. Select **Regenerate existing MIDI files** to create a new conversion while keeping the previous MIDI. The worker reuses the cached video if it is still available.
 - The worker processes YouTube links in order and waits two minutes after a successful conversion before starting the next one. After HTTP 403, it retries the same video after 5 minutes, then 10, 20 and so on. The queue and its deadlines stay in SQLite, so you can close the page and return to **My conversions** to see the progress and time remaining. Video uploads can still run when YouTube downloads are paused.
 - Other download errors appear in **My conversions**. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics, or use the upload form with a video file you have permission to use.
 - If the video shows two keyboards, set **Calibration settings → Keyboard band** to the strike line and the bottom edge of the keyboard to read. For example, `30.5%:62%` measures both positions from the top of the original frame.
@@ -63,6 +64,10 @@ To import existing MIDI files, mount their directory read-only for a one-time im
 docker compose run --rm --no-deps -v "/path/to/midi:/import:ro" worker \
   python -m web.manage import /import --owner alice
 ```
+
+To rebuild the catalog from the files already in the application's `midi/` directory, run `docker compose exec worker python -m web.manage rebuild-library`. The command registers missing files in place with owner `import` and skips files already indexed or identical to a registered MIDI. Titles come from the filenames. Old YouTube IDs and user settings require the original database or one of its backups.
+
+The worker takes one consistent SQLite snapshot per UTC day in `backups/` under the data directory. It keeps the last seven days and the newest snapshot from each of the last six calendar months. A snapshot selected by both rules is stored once.
 
 For local builds on Linux, set `APP_UID` and `APP_GID` before building if your account uses numeric IDs other than 1000. `YTPIANO2SHEET_BIND` and `YTPIANO2SHEET_PORT` control where the service listens on the host. If you serve it over HTTPS through a reverse proxy, set `YTPIANO2SHEET_HTTPS=1` for secure session cookies.
 

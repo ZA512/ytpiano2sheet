@@ -22,7 +22,7 @@ from web.accounts import MAX_PASSWORD_LENGTH, auth_configuration, minimum_passwo
 from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
 from web.source import MAX_YOUTUBE_LINKS, VIDEO_EXTENSIONS, YouTubeListError, youtube_ids
-from web.storage import data_directory, database, initialize, safe_title, song_filename
+from web.storage import data_directory, database, initialize, midi_file, safe_title, song_filename
 from ytpiano2sheet import HAND_NAMES, KEYBOARDS, calibration_note, keyboard_anchor, keyboard_band
 
 STATES = {
@@ -197,8 +197,8 @@ def create_app(root=None, credentials=None):
         session.clear()
         return redirect(url_for('login'), code=303)
 
-    def metadata(job_id):
-        path = root / 'midi' / f'{job_id}.tracks.json'
+    def metadata(song):
+        path = midi_file(root, song).with_suffix('.tracks.json')
         return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else []
 
     @app.get('/')
@@ -219,7 +219,7 @@ def create_app(root=None, credentials=None):
         for song in songs:
             job_id = song['id']
             tracks[job_id] = [dict(track, hand=hands.get((job_id, track['track']), track['hand']))
-                              for track in metadata(job_id)]
+                              for track in metadata(song)]
         return render_template('library.html', songs=songs, activity=activity, tracks=tracks,
                                job_message=partial(translate_job_message, language=g.language))
 
@@ -252,6 +252,27 @@ def create_app(root=None, credentials=None):
         return jsonify([{**job, 'label': translate('En pause' if job['wait'] else STATES[job['state']], g.language)}
                         for job in jobs])
 
+    def queue_youtube(sources, settings, redo):
+        added = existing = pending = 0
+        with database(root) as db:
+            db.execute('BEGIN IMMEDIATE')
+            for source in sources:
+                matches = db.execute("""
+                    SELECT id, state, midi_path FROM jobs
+                    WHERE kind='youtube' AND source=? AND state != 'failed'
+                """, (source,)).fetchall()
+                if any(job['state'] != 'ready' for job in matches):
+                    pending += 1
+                elif not redo and any(midi_file(root, job).is_file() for job in matches):
+                    existing += 1
+                else:
+                    db.execute("""
+                        INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
+                        VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?)
+                    """, (uuid4().hex, session['user'], source, f'Vidéo YouTube · {source}', *settings))
+                    added += 1
+        return added, existing, pending
+
     @app.post('/convert')
     def submit_job():
         link = request.form.get('url', '').strip()
@@ -263,6 +284,7 @@ def create_app(root=None, credentials=None):
         band = request.form.get('keyboard_band', '').strip()
         colors = request.form.get('colors') == '1'
         folder = None
+        existing = pending = 0
         try:
             if bool(link) == bool(filename):
                 raise ValueError('Choisis un lien YouTube ou un fichier vidéo.')
@@ -283,29 +305,28 @@ def create_app(root=None, credentials=None):
                     keyboard_band(band)
                 except ArgumentTypeError as err:
                     raise ValueError('Indique le haut et le bas du clavier, par exemple 222:450 ou 30.5%:62%.') from err
+            settings = (keys, colors, lowest, anchor, band)
             if link:
-                entries = [(uuid4().hex, 'youtube', source, f'Vidéo YouTube · {source}')
-                           for source in youtube_ids(link)]
+                added, existing, pending = queue_youtube(youtube_ids(link), settings, request.form.get('redo') == '1')
             else:
                 job_id = uuid4().hex
                 original = Path(filename.replace(chr(92), '/')).name
                 extension = Path(original).suffix.lower()
                 if extension not in VIDEO_EXTENSIONS:
                     raise ValueError('Format vidéo non pris en charge.')
-                kind, source = 'upload', 'video' + extension
+                source = 'video' + extension
                 title = safe_title(Path(original).stem)
                 folder = root / 'uploads' / job_id
                 folder.mkdir()
                 upload.save(folder / source)
                 if (folder / source).stat().st_size == 0:
                     raise ValueError('Le fichier vidéo est vide.')
-                entries = [(job_id, kind, source, title)]
-            with database(root) as db:
-                db.executemany("""
-                    INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, ((entry_id, session['user'], kind, source, title, keys, colors, lowest, anchor, band)
-                      for entry_id, kind, source, title in entries))
+                with database(root) as db:
+                    db.execute("""
+                        INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
+                        VALUES (?, ?, 'upload', ?, ?, ?, ?, ?, ?, ?)
+                    """, (job_id, session['user'], source, title, *settings))
+                added = 1
         except YouTubeListError as err:
             flash(translate(str(err), g.language, **err.values), 'error')
         except ValueError as err:
@@ -317,16 +338,25 @@ def create_app(root=None, credentials=None):
                 shutil.rmtree(folder, ignore_errors=True)
             raise
         else:
-            message = 'Vidéo ajoutée à la file de conversion.' if len(entries) == 1 else translate(
-                '{count} vidéos ajoutées à la file de conversion.', g.language, count=len(entries)
-            )
-            flash(message, 'success')
+            if added:
+                message = 'Vidéo ajoutée à la file de conversion.' if added == 1 else translate(
+                    '{count} vidéos ajoutées à la file de conversion.', g.language, count=added
+                )
+                flash(message, 'success')
+            if existing:
+                message = ('Ce MIDI est déjà dans la bibliothèque.' if existing == 1
+                           else '{count} vidéos ont déjà un MIDI dans la bibliothèque.')
+                flash(translate(message, g.language, count=existing))
+            if pending:
+                message = ('Cette vidéo est déjà dans la file de conversion.' if pending == 1
+                           else '{count} vidéos sont déjà dans la file de conversion.')
+                flash(translate(message, g.language, count=pending))
         return redirect(url_for('conversion'), code=303)
 
     def find_song(job_id):
         with database(root) as db:
             song = db.execute("SELECT * FROM jobs WHERE id=? AND state='ready'", (job_id,)).fetchone()
-        if song is None or not (root / 'midi' / f'{job_id}.mid').is_file():
+        if song is None or not midi_file(root, song).is_file():
             abort(404, 'Ce MIDI est introuvable.')
         return song
 
@@ -340,7 +370,7 @@ def create_app(root=None, credentials=None):
     @app.post('/songs/<job_id>/file')
     def song_file(job_id):
         song = find_song(job_id)
-        path = root / 'midi' / f'{job_id}.mid'
+        path = midi_file(root, song)
         with database(root) as db:
             overrides = db.execute('SELECT track, hand FROM hand_choices WHERE job_id=? AND username=?',
                                    (job_id, session['user'])).fetchall()
@@ -381,9 +411,9 @@ def create_app(root=None, credentials=None):
 
     @app.post('/songs/<job_id>/hands')
     def hands(job_id):
-        find_song(job_id)
+        song = find_song(job_id)
         edits = []
-        for track in metadata(job_id):
+        for track in metadata(song):
             hand = request.form.get(f"track-{track['track']}", track['hand'])
             if hand not in ('', 'left', 'right'):
                 abort(400, 'Choisis une main dans la liste.')

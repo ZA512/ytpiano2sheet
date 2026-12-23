@@ -14,7 +14,9 @@ from uuid import uuid4
 from werkzeug.security import generate_password_hash
 
 from web.accounts import MAX_PASSWORD_LENGTH, USERNAME_PATTERN, minimum_password_length
-from web.storage import data_directory, database, initialize, safe_title
+from web.storage import data_directory, database, initialize, midi_file, safe_title
+
+MIDI_EXTENSIONS = {'.mid', '.midi'}
 
 
 def add_user(username, *, env_file=None):
@@ -60,24 +62,31 @@ def add_user(username, *, env_file=None):
     print(f'Compte {username} enregistré dans {path}.')
 
 
-def import_midis(directory, owner):
+def read_midi(path):
     from mido import MidiFile
 
+    try:
+        data = path.read_bytes()
+        MidiFile(file=BytesIO(data))
+        return data
+    except (ValueError, EOFError, OSError) as err:
+        print(f'Ignoré : {path.name} ({err})')
+        return None
+
+
+def import_midis(directory, owner):
     root = data_directory()
     initialize(root)
     if not directory.is_dir():
         raise SystemExit(f'Dossier introuvable : {directory}')
     count = 0
     for path in sorted(directory.rglob('*')):
-        if path.suffix.lower() not in ('.mid', '.midi') or not path.is_file():
+        if path.suffix.lower() not in MIDI_EXTENSIONS or not path.is_file():
             continue
-        data = path.read_bytes()
+        data = read_midi(path)
+        if data is None:
+            continue
         source = hashlib.sha256(data).hexdigest()
-        try:
-            MidiFile(file=BytesIO(data))
-        except (ValueError, EOFError, OSError) as err:
-            print(f'Ignoré : {path.name} ({err})')
-            continue
         job_id = uuid4().hex
         with database(root) as db:
             cursor = db.execute("""
@@ -90,6 +99,49 @@ def import_midis(directory, owner):
     print(f'{count} MIDI ajoutés.')
 
 
+def rebuild_library(root):
+    initialize(root)
+    folder = root / 'midi'
+    added = reconnected = 0
+    with database(root) as db:
+        db.execute('BEGIN IMMEDIATE')
+        paths = set()
+        digests = set()
+        missing_imports = {}
+        for song in db.execute('SELECT id, kind, source, state, midi_path FROM jobs'):
+            path = midi_file(root, song)
+            paths.add(path)
+            if song['state'] != 'ready':
+                continue
+            if path.is_file():
+                with path.open('rb') as handle:
+                    digests.add(hashlib.file_digest(handle, 'sha256').hexdigest())
+            elif song['kind'] == 'import':
+                missing_imports[song['source']] = song['id']
+
+        for path in sorted(folder.rglob('*')):
+            if path.suffix.lower() not in MIDI_EXTENSIONS or path in paths or path.is_symlink() or not path.is_file():
+                continue
+            data = read_midi(path)
+            if data is None:
+                continue
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in digests:
+                continue
+            relative = path.relative_to(folder).as_posix()
+            if digest in missing_imports:
+                db.execute('UPDATE jobs SET midi_path=? WHERE id=?', (relative, missing_imports[digest]))
+                reconnected += 1
+            else:
+                db.execute("""
+                    INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state, midi_path)
+                    VALUES (?, 'import', 'import', ?, ?, '', 0, 'ready', ?)
+                """, (uuid4().hex, digest, safe_title(path.stem), relative))
+                added += 1
+            digests.add(digest)
+    print(f'{added} MIDI ajoutés, {reconnected} fichiers rattachés à une entrée existante.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -99,9 +151,12 @@ def main():
     library = commands.add_parser('import', help='ajouter les fichiers .mid et .midi d’un dossier')
     library.add_argument('directory', type=Path)
     library.add_argument('--owner', default='Import')
+    commands.add_parser('rebuild-library', help='réindexer les MIDI déjà présents dans le dossier de données')
     args = parser.parse_args()
     if args.command == 'user':
         add_user(args.username, env_file=args.env_file)
+    elif args.command == 'rebuild-library':
+        rebuild_library(data_directory())
     else:
         import_midis(args.directory, args.owner)
 

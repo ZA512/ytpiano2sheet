@@ -16,9 +16,10 @@ if (conversion) {
     }
     for (const field of conversion.querySelectorAll("[data-source-field]")) {
       field.hidden = field.dataset.sourceField !== source;
-      const input = field.querySelector("input, textarea");
-      input.disabled = field.hidden;
-      input.required = !field.hidden;
+      for (const input of field.querySelectorAll("input, textarea")) {
+        input.disabled = field.hidden;
+        input.required = !field.hidden && input.type !== "checkbox";
+      }
     }
   }
   choices.addEventListener("click", event => {

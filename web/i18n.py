@@ -71,6 +71,11 @@ ENGLISH = {
     'Les MIDI générés rejoignent la bibliothèque familiale.': 'Converted MIDI files are added to the family library.',
     'Source de la vidéo': 'Video source',
     'Liens YouTube': 'YouTube links',
+    'Refaire les MIDI déjà présents': 'Regenerate existing MIDI files',
+    'Ce MIDI est déjà dans la bibliothèque.': 'This MIDI is already in the library.',
+    '{count} vidéos ont déjà un MIDI dans la bibliothèque.': '{count} videos already have a MIDI in the library.',
+    'Cette vidéo est déjà dans la file de conversion.': 'This video is already in the conversion queue.',
+    '{count} vidéos sont déjà dans la file de conversion.': '{count} videos are already in the conversion queue.',
     'Un lien par ligne, jusqu’à {limit} vidéos. Les réglages s’appliquent à toute la liste.':
         'One link per line, up to {limit} videos. These settings apply to the entire list.',
     'Fichier vidéo': 'Video file',

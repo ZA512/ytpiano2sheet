@@ -1,7 +1,8 @@
 """Family flow against SQLite and the real offline conversion worker."""
 
 from collections import Counter
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import date
 from io import BytesIO, StringIO
 import json
 import os
@@ -19,7 +20,8 @@ from werkzeug.security import generate_password_hash
 
 from test_ytpiano2sheet import FPS, H, NOTES, TOP, W, frame
 from web.app import create_app
-from web.manage import add_user
+from web.backup import backup_library
+from web.manage import add_user, rebuild_library
 from web.source import youtube_id
 from web.storage import SCHEMA, database, initialize
 from web.worker import acquire, process_one, youtube_failure
@@ -316,6 +318,98 @@ class FamilyAppTest(unittest.TestCase):
         with database(self.root) as db:
             self.assertEqual([row['keys'] for row in db.execute('SELECT keys FROM jobs')], ['49'] * 25)
 
+    def test_existing_youtube_videos_are_skipped_unless_a_redo_is_requested(self):
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES ('existing', 'alice', 'youtube', 'abcdefghijk', 'Morceau', '61', 0, 'ready')
+            """)
+        mido.MidiFile().save(self.root / 'midi' / 'existing.mid')
+        alias = 'https://www.youtube.com/watch?v=abcdefghijk&list=example'
+        self.post(bob, '/convert', url=alias)
+        self.assertIn('Ce MIDI est déjà dans la bibliothèque.', bob.get('/convert').text)
+        with patch('web.worker.run_command') as run:
+            self.assertFalse(process_one(self.root))
+            run.assert_not_called()
+
+        self.post(bob, '/convert', url=f'{alias}\nhttps://youtu.be/lmnopqrstuv')
+        self.assertIn('Ce MIDI est déjà dans la bibliothèque.', bob.get('/convert').text)
+        self.assertEqual([job['title'] for job in bob.get('/jobs').get_json()], ['Vidéo YouTube · lmnopqrstuv'])
+        self.post(alice, '/convert', url='https://youtu.be/lmnopqrstuv')
+        self.assertIn('Cette vidéo est déjà dans la file de conversion.', alice.get('/convert').text)
+
+        self.post(bob, '/convert', url=alias, redo='1', keys='49')
+        self.assertIn('Vidéo ajoutée à la file de conversion.', bob.get('/convert').text)
+        with database(self.root) as db:
+            versions = [tuple(row) for row in db.execute(
+                "SELECT owner, state, keys FROM jobs WHERE source='abcdefghijk' ORDER BY rowid"
+            )]
+        self.assertEqual(versions, [('alice', 'ready', '61'), ('bob', 'queued', '49')])
+        self.assertTrue((self.root / 'midi' / 'existing.mid').is_file())
+
+    def test_rebuild_uses_existing_files_and_skips_identical_and_indexed_midis(self):
+        alphabet = self.root / 'midi'
+        original = alphabet / 'already-indexed.mid'
+        mido.MidiFile().save(original)
+        (alphabet / 'duplicate.mid').write_bytes(original.read_bytes())
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES ('already-indexed', 'alice', 'youtube', 'abcdefghijk', 'Titre enregistré', '61', 0, 'ready')
+            """)
+        nested = alphabet / 'Récupération'
+        nested.mkdir()
+        recovered = nested / 'Étude.midi'
+        midi = mido.MidiFile()
+        midi.add_track('Étude').append(mido.Message('note_on', note=60))
+        midi.save(recovered)
+        before = recovered.read_bytes()
+        (alphabet / 'not-a-midi.mid').write_bytes(b'bad data')
+        with redirect_stdout(StringIO()):
+            rebuild_library(self.root)
+            rebuild_library(self.root)
+        with database(self.root) as db:
+            jobs = db.execute('SELECT id, owner, title, midi_path FROM jobs ORDER BY rowid').fetchall()
+        self.assertEqual(tuple(jobs[0]), ('already-indexed', 'alice', 'Titre enregistré', None))
+        self.assertEqual(len(jobs), 2)
+        song_id, owner, title, relative = jobs[1]
+        self.assertEqual((owner, title, relative), ('import', 'Étude', 'Récupération/Étude.midi'))
+        self.assertEqual(recovered.read_bytes(), before)
+        self.assertEqual(len(list(alphabet.rglob('*.mid'))), 3)
+        alice = self.sign_in('alice')
+        self.assertIn('Étude', alice.get('/').text)
+        with self.post(alice, f'/songs/{song_id}/file') as downloaded:
+            self.assertEqual(downloaded.status_code, 200)
+            self.assertEqual(downloaded.data, before)
+
+    def test_backup_copies_committed_wal_data_and_keeps_daily_and_monthly_snapshots(self):
+        from sqlite3 import connect
+
+        today = date(2026, 12, 22)
+        folder = self.root / 'backups'
+        folder.mkdir()
+        for day in ('2026-12-20', '2026-12-15', '2026-11-25', '2026-11-03', '2026-10-24',
+                    '2026-09-10', '2026-08-03', '2026-07-14', '2026-06-30'):
+            (folder / f'library-{day}.sqlite3').touch()
+        (folder / 'manual.sqlite3').touch()
+        with closing(connect(self.root / 'library.sqlite3')) as live:
+            live.execute("INSERT INTO auth_settings(name, value) VALUES ('test', 'avant')")
+            live.commit()
+            snapshot = backup_library(self.root, today=today)
+            live.execute("UPDATE auth_settings SET value='après' WHERE name='test'")
+            live.commit()
+            self.assertIsNone(backup_library(self.root, today=today))
+        with closing(connect(snapshot.as_uri() + '?mode=ro', uri=True)) as saved:
+            self.assertEqual(saved.execute("SELECT value FROM auth_settings WHERE name='test'").fetchone()[0], 'avant')
+            self.assertEqual(saved.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+        self.assertEqual(sorted(path.name for path in folder.glob('*.sqlite3')), [
+            'library-2026-07-14.sqlite3', 'library-2026-08-03.sqlite3', 'library-2026-09-10.sqlite3',
+            'library-2026-10-24.sqlite3', 'library-2026-11-25.sqlite3', 'library-2026-12-20.sqlite3',
+            'library-2026-12-22.sqlite3', 'manual.sqlite3',
+        ])
+
     def test_youtube_retry_and_cooldown_survive_between_worker_runs(self):
         alice = self.sign_in('alice')
         bob = self.sign_in('bob')
@@ -420,6 +514,7 @@ class FamilyAppTest(unittest.TestCase):
         with database(legacy) as db:
             db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', '')
                              .replace('    youtube_retries INTEGER NOT NULL DEFAULT 0,\n', '')
+                             .replace('    midi_path TEXT,\n', '')
                              .replace("    keyboard_band TEXT NOT NULL DEFAULT '',\n", ''))
             db.execute("""
                 INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
@@ -428,8 +523,10 @@ class FamilyAppTest(unittest.TestCase):
         initialize(legacy)
         initialize(legacy)
         with database(legacy) as db:
-            song = db.execute('SELECT title, state, progress, failed_stage, keyboard_band, youtube_retries FROM jobs').fetchone()
-        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0))
+            song = db.execute("""
+                SELECT title, state, progress, failed_stage, keyboard_band, youtube_retries, midi_path FROM jobs
+            """).fetchone()
+        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0, None))
 
     def test_youtube_failure_categories(self):
         cases = (
