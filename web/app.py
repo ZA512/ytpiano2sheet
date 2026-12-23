@@ -399,14 +399,25 @@ def create_app(root=None, credentials=None):
 
     @app.post('/songs/<job_id>/midiano')
     def midiano_link(job_id):
-        song = find_song(job_id)
+        find_song(job_id)
         now = int(time.time())
         token = secrets.token_urlsafe(24)
         with database(root) as db:
             db.execute('DELETE FROM midiano_links WHERE expires_at <= ?', (now,))
             db.execute('INSERT INTO midiano_links(token, job_id, username, expires_at) VALUES (?, ?, ?, ?)',
                        (token, job_id, session['user'], now + MIDIANO_LINK_TTL))
-        return jsonify(path=url_for('midiano_file', token=token, filename=song_filename(song)))
+        return jsonify(path=url_for('midiano_file', token=token, filename='song.mid'),
+                       status=url_for('midiano_status', token=token))
+
+    @app.get('/player/midiano/<token>/status')
+    def midiano_status(token):
+        with database(root) as db:
+            link = db.execute("""
+                SELECT fetched FROM midiano_links WHERE token=? AND username=? AND expires_at>?
+            """, (token, session['user'], int(time.time()))).fetchone()
+        if link is None:
+            abort(404)
+        return jsonify(fetched=bool(link['fetched']))
 
     @app.route('/player/midiano/<token>/<filename>', methods=['GET', 'OPTIONS'], provide_automatic_options=False)
     def midiano_file(token, filename):
@@ -422,13 +433,13 @@ def create_app(root=None, credentials=None):
             abort(405)
         with database(root) as db:
             link = db.execute("""
-                DELETE FROM midiano_links WHERE token=? AND expires_at>?
+                UPDATE midiano_links SET fetched=1 WHERE token=? AND expires_at>? AND fetched=0
                 RETURNING job_id, username
             """, (token, int(time.time()))).fetchone()
             if link is None or link['username'] not in allowed_users:
                 abort(404)
             song = find_song(link['job_id'])
-            if filename != song_filename(song):
+            if filename != 'song.mid' and filename != song_filename(song):
                 abort(404)
             response = midi_response(db, song, link['username'], attachment=False)
             count_open(db, song['id'], link['username'])

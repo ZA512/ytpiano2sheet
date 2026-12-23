@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS midiano_links (
     token TEXT PRIMARY KEY,
     job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     username TEXT NOT NULL,
-    expires_at INTEGER NOT NULL
+    expires_at INTEGER NOT NULL,
+    fetched INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -104,6 +105,9 @@ def initialize(root):
             db.execute('ALTER TABLE jobs ADD COLUMN youtube_retries INTEGER NOT NULL DEFAULT 0')
         if 'midi_path' not in columns:
             db.execute('ALTER TABLE jobs ADD COLUMN midi_path TEXT')
+        link_columns = {column['name'] for column in db.execute('PRAGMA table_info(midiano_links)')}
+        if 'fetched' not in link_columns:
+            db.execute('ALTER TABLE midiano_links ADD COLUMN fetched INTEGER NOT NULL DEFAULT 0')
 
 
 def midi_file(root, song):

@@ -215,6 +215,21 @@ if (library && library.querySelector("[data-search]")) {
     }
   }
 
+  const midianoAttempts = new WeakMap();
+
+  async function waitForMidiano(path) {
+    for (const delay of [750, 1500, 3000, 6000, 8000]) {
+      await new Promise(resolve => window.setTimeout(resolve, delay));
+      try {
+        const response = await fetch(path);
+        if (response.ok && !response.redirected && (await response.json()).fetched) return true;
+      } catch {
+        // Keep checking if the connection to the library briefly drops.
+      }
+    }
+    return false;
+  }
+
   async function playInMidiano(entry, button) {
     showPlayerHelp(entry, "midiano");
     const tab = window.open("about:blank", "_blank");
@@ -223,19 +238,29 @@ if (library && library.querySelector("[data-search]")) {
       return;
     }
     tab.opener = null;
+    const attempt = { manual: false };
+    midianoAttempts.set(entry, attempt);
     button.disabled = true;
-    status(entry, "");
+    status(entry, t("En attente de la récupération du MIDI par Midiano…"));
     try {
       const response = await fetch(button.dataset.midiano, { method: "POST", headers: { "X-CSRF-Token": csrf } });
       if (!response.ok || response.redirected) throw new Error(t("Impossible de préparer le MIDI pour Midiano."));
-      const { path } = await response.json();
+      const { path, status: statusPath } = await response.json();
+      if (attempt.manual) return;
       const destination = new URL(library.dataset.midianoUrl);
       destination.searchParams.set("songUrl", new URL(path, location.href).href);
       destination.searchParams.set("songName", entry.dataset.title);
       tab.location.replace(destination.href);
+      const fetched = await waitForMidiano(statusPath);
+      if (fetched) recordOpen(entry);
+      if (!attempt.manual) {
+        status(entry, fetched ? "" : t(
+          "Midiano n’a pas récupéré le MIDI. Si le navigateur demande l’accès au réseau local, autorise-le. Tu peux aussi importer le fichier manuellement.",
+        ));
+      }
     } catch {
       tab.close();
-      status(entry, t("Impossible de préparer le MIDI pour Midiano."));
+      if (!attempt.manual) status(entry, t("Impossible de préparer le MIDI pour Midiano."));
     } finally {
       button.disabled = false;
     }
@@ -302,6 +327,11 @@ if (library && library.querySelector("[data-search]")) {
     player.addEventListener("click", () => playInSymplethesia(entry, player));
     const midiano = entry.querySelector("[data-midiano]");
     midiano.addEventListener("click", () => playInMidiano(entry, midiano));
+    entry.querySelector("[data-midiano-manual]").addEventListener("click", () => {
+      const attempt = midianoAttempts.get(entry);
+      if (attempt) attempt.manual = true;
+      download(entry, t("MIDI téléchargé. Dans Midiano, clique sur File pour l’ouvrir."));
+    });
 
     const share = entry.querySelector("[data-share]");
     if (!shareSupported) continue;

@@ -70,8 +70,10 @@
           </div>
           <p class="hint action-status" data-action-status aria-live="polite" hidden></p>
           <div class="player-help" data-player-help="midiano" id="midiano-help-{{ song.id }}" hidden>
-            <p class="hint">{{ t('Si le morceau ne s’ouvre pas dans Midiano, réponds à la demande d’accès au réseau local si ton navigateur l’affiche, ou télécharge le MIDI et importe-le dans le lecteur.') }}</p>
-            <a class="quiet" href="{{ midiano_url }}" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Midiano seul') }} ↗</a>
+            <p class="hint">{{ t('Si Midiano reste sur Song Library, télécharge le MIDI et ouvre-le avec File dans le lecteur.') }}</p>
+            <a class="quiet" href="{{ midiano_url }}?mode=song" target="_blank" rel="noopener noreferrer"
+               data-midiano-manual>{{ t('Télécharger le MIDI et ouvrir Midiano') }} ↗</a>
+            <a class="quiet" href="{{ midiano_url }}?mode=song" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Midiano seul') }} ↗</a>
           </div>
           <div class="player-help" data-player-help="symplethesia" id="symplethesia-help-{{ song.id }}" hidden>
             <p class="hint">{{ t('Le module Firefox ouvre le morceau automatiquement. Tu peux aussi télécharger le MIDI puis l’importer dans Symplethesia.') }}</p>

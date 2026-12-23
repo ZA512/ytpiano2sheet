@@ -321,12 +321,18 @@ class FamilyAppTest(unittest.TestCase):
         midi.save(self.root / 'midi' / f'{job_id}.mid')
         self.assertIn('Ouvrir Symplethesia seul', alice.get('/').text)
         self.assertIn('Ouvrir ce MIDI dans Midiano', alice.get('/').text)
+        self.assertIn('Télécharger le MIDI et ouvrir Midiano', alice.get('/').text)
 
         endpoint = f'/songs/{job_id}/midiano'
         player = self.app.test_client()
         self.assertEqual(player.post(endpoint).status_code, 302)
         self.assertEqual(alice.post(endpoint).status_code, 400)
-        path = self.post(alice, endpoint).get_json()['path']
+        link = self.post(alice, endpoint).get_json()
+        path, status = link['path'], link['status']
+        self.assertTrue(path.endswith('/song.mid'))
+        self.assertEqual(player.get(status).status_code, 302)
+        self.assertEqual(self.sign_in('bob').get(status).status_code, 404)
+        self.assertEqual(alice.get(status).get_json(), {'fetched': False})
         self.assertEqual(player.get(path).status_code, 404)
         self.assertEqual(player.get(path, headers={'Origin': 'https://other.example'}).status_code, 404)
         cors = {'Origin': MIDIANO_ORIGIN}
@@ -340,13 +346,15 @@ class FamilyAppTest(unittest.TestCase):
             self.assertEqual(response.headers['Access-Control-Allow-Origin'], MIDIANO_ORIGIN)
             self.assertIn('no-store', response.headers['Cache-Control'])
             self.assertEqual(mido.MidiFile(file=BytesIO(response.data)).tracks[0].name, 'Left hand')
+        self.assertEqual(alice.get(status).get_json(), {'fetched': True})
         self.assertEqual(player.get(path, headers=cors).status_code, 404)
 
-        expired = self.post(alice, endpoint).get_json()['path']
+        expired = self.post(alice, endpoint).get_json()
         with database(self.root) as db:
             self.assertEqual(tuple(db.execute('SELECT username, opens FROM usage').fetchone()), ('alice', 1))
             db.execute('UPDATE midiano_links SET expires_at=0')
-        self.assertEqual(player.get(expired, headers=cors).status_code, 404)
+        self.assertEqual(player.get(expired['path'], headers=cors).status_code, 404)
+        self.assertEqual(alice.get(expired['status']).status_code, 404)
 
     def test_youtube_list_validates_before_adding_and_preserves_order(self):
         alice = self.sign_in('alice')
@@ -597,6 +605,8 @@ class FamilyAppTest(unittest.TestCase):
             db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', '')
                              .replace('    youtube_retries INTEGER NOT NULL DEFAULT 0,\n', '')
                              .replace('    midi_path TEXT,\n', '')
+                             .replace('    expires_at INTEGER NOT NULL,\n    fetched INTEGER NOT NULL DEFAULT 0',
+                                      '    expires_at INTEGER NOT NULL')
                              .replace("    keyboard_band TEXT NOT NULL DEFAULT '',\n", ''))
             db.execute("""
                 INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
@@ -608,6 +618,7 @@ class FamilyAppTest(unittest.TestCase):
             song = db.execute("""
                 SELECT title, state, progress, failed_stage, keyboard_band, youtube_retries, midi_path FROM jobs
             """).fetchone()
+            self.assertIn('fetched', {column['name'] for column in db.execute('PRAGMA table_info(midiano_links)')})
         self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0, None))
 
     def test_youtube_failure_categories(self):

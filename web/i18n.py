@@ -51,10 +51,11 @@ ENGLISH = {
     'Ouvrir ce MIDI dans Symplethesia': 'Open this MIDI in Symplethesia',
     'Ouvrir ce MIDI dans Midiano': 'Open this MIDI in Midiano',
     'Ouvrir Midiano seul': 'Open Midiano on its own',
+    'Télécharger le MIDI et ouvrir Midiano': 'Download MIDI and open Midiano',
     'Ouvrir Symplethesia seul': 'Open Symplethesia on its own',
     'Installer le module Firefox': 'Install the Firefox extension',
-    'Si le morceau ne s’ouvre pas dans Midiano, réponds à la demande d’accès au réseau local si ton navigateur l’affiche, ou télécharge le MIDI et importe-le dans le lecteur.':
-        'If the song does not open in Midiano, allow local network access if your browser prompts you, or download the MIDI and import it into the player.',
+    'Si Midiano reste sur Song Library, télécharge le MIDI et ouvre-le avec File dans le lecteur.':
+        'If Midiano stays on Song Library, download the MIDI and open it with File in the player.',
     'Le module Firefox ouvre le morceau automatiquement. Tu peux aussi télécharger le MIDI puis l’importer dans Symplethesia.':
         'The Firefox extension opens the song automatically. You can also download the MIDI and import it into Symplethesia.',
     'Détails du morceau': 'Song details',
@@ -184,6 +185,11 @@ ENGLISH_BROWSER = {
     'Symplethesia ne répond pas.': 'Symplethesia is not responding.',
     'Autorise l’ouverture d’un nouvel onglet et réessaie.': 'Allow the new tab to open and try again.',
     'Impossible de préparer le MIDI pour Midiano.': 'Could not prepare the MIDI for Midiano.',
+    'En attente de la récupération du MIDI par Midiano…': 'Waiting for Midiano to fetch the MIDI…',
+    'Midiano n’a pas récupéré le MIDI. Si le navigateur demande l’accès au réseau local, autorise-le. Tu peux aussi importer le fichier manuellement.':
+        'Midiano has not fetched the MIDI. Allow local network access if your browser asks, or import the file manually.',
+    'MIDI téléchargé. Dans Midiano, clique sur File pour l’ouvrir.':
+        'MIDI downloaded. Click File in Midiano to open it.',
     'Ouverture dans Symplethesia…': 'Opening in Symplethesia…',
     'Morceau ouvert. Appuie sur Lecture dans l’onglet Symplethesia.': 'Song opened. Press Play in the Symplethesia tab.',
     'Téléchargement impossible. Recharge la page et réessaie.': 'Download failed. Reload the page and try again.',
