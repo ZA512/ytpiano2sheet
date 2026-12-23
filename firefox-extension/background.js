@@ -4,11 +4,21 @@ const playerUrl = "https://app.symplethesia.com/";
 const additionalScripts = "piano-family-origins";
 const loopback = new Set(["127.0.0.1", "localhost"]);
 
-async function launch(message, sender) {
+function configuredLibrary(origin) {
+  return configuredLibraryHost === origin.host && ["http:", "https:"].includes(origin.protocol);
+}
+
+async function libraryAllowed(sender) {
+  if (!sender.url || (sender.frameId !== undefined && sender.frameId !== 0)) return false;
   const origin = new URL(sender.url);
-  const local = origin.protocol === "http:" && loopback.has(origin.hostname);
+  if (configuredLibraryHost) return configuredLibrary(origin);
+  if (origin.protocol === "http:" && loopback.has(origin.hostname)) return true;
   const { origins = [] } = await browser.storage.local.get("origins");
-  if (sender.frameId !== 0 || !sender.tab || (!local && !origins.includes(origin.origin))) {
+  return origins.includes(origin.origin);
+}
+
+async function launch(message, sender) {
+  if (!await libraryAllowed(sender)) {
     return { ok: false, error: "Cette adresse n’est pas activée dans le module Firefox." };
   }
   const { midi } = message;
@@ -51,30 +61,35 @@ async function launch(message, sender) {
 }
 
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "piano-family:symplethesia:ready") {
+    return libraryAllowed(sender);
+  }
   if (message?.type !== "piano-family:symplethesia:play" || !sender.url) return;
   launch(message, sender).then(sendResponse, error => sendResponse({ ok: false, error: error.message }));
   return true;
 });
 
 async function enableLibrary(tab, url, pattern, permission) {
-  if (!await permission) return;
+  if (!await permission) throw new Error("Autorise cette adresse pour ouvrir les MIDI dans Symplethesia.");
   const [page] = await browser.scripting.executeScript({
     target: { tabId: tab.id },
     func: () => Boolean(document.querySelector('[data-symplethesia-bridge="1"]')),
   });
   if (!page?.result) throw new Error("Ouvre la page Bibliothèque de Piano en famille avant d’activer le module.");
 
-  const { origins = [] } = await browser.storage.local.get("origins");
-  if (!origins.includes(url.origin)) {
-    await browser.storage.local.set({ origins: [...origins, url.origin] });
-  }
-  const [registered] = await browser.scripting.getRegisteredContentScripts({ ids: [additionalScripts] });
-  if (!registered) {
-    await browser.scripting.registerContentScripts([{
-      id: additionalScripts, matches: [pattern], js: ["library.js"], runAt: "document_idle",
-    }]);
-  } else if (!registered.matches.includes(pattern)) {
-    await browser.scripting.updateContentScripts([{ id: additionalScripts, matches: [...registered.matches, pattern] }]);
+  if (!configuredLibrary(url)) {
+    const { origins = [] } = await browser.storage.local.get("origins");
+    if (!origins.includes(url.origin)) {
+      await browser.storage.local.set({ origins: [...origins, url.origin] });
+    }
+    const [registered] = await browser.scripting.getRegisteredContentScripts({ ids: [additionalScripts] });
+    if (!registered) {
+      await browser.scripting.registerContentScripts([{
+        id: additionalScripts, matches: [pattern], js: ["library.js"], runAt: "document_idle",
+      }]);
+    } else if (!registered.matches.includes(pattern)) {
+      await browser.scripting.updateContentScripts([{ id: additionalScripts, matches: [...registered.matches, pattern] }]);
+    }
   }
   await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["library.js"] });
   await browser.action.setBadgeText({ tabId: tab.id, text: "OK" });
@@ -85,8 +100,9 @@ browser.action.onClicked.addListener(tab => {
   if (!tab.url) return;
   const url = new URL(tab.url);
   if (!["http:", "https:"].includes(url.protocol)) return;
+  if (configuredLibraryHost && !configuredLibrary(url)) return;
   const pattern = `${url.protocol}//${url.hostname}/*`;
-  const permission = browser.permissions.request({ origins: [pattern] });
+  const permission = configuredLibrary(url) || browser.permissions.request({ origins: [pattern] });
   enableLibrary(tab, url, pattern, permission).catch(error => {
     browser.action.setBadgeText({ tabId: tab.id, text: "!" });
     browser.action.setTitle({ tabId: tab.id, title: error.message });

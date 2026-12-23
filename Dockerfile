@@ -13,8 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certi
 WORKDIR /app
 COPY web/requirements.txt web/requirements.txt
 RUN pip install --no-cache-dir -r web/requirements.txt numpy opencv-python-headless mido yt-dlp
-COPY ytpiano2sheet.py color_tracks.py ./
+COPY ytpiano2sheet.py color_tracks.py LICENSE ./
 COPY web/ web/
+COPY firefox-extension/ firefox-extension/
 
 USER piano
 EXPOSE 8000

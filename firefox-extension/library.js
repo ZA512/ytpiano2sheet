@@ -1,9 +1,11 @@
 "use strict";
 
-(() => {
+(async () => {
+  if (window !== window.top) return;
   const section = document.querySelector('[data-symplethesia-bridge="1"]');
   if (!section || section.dataset.symplethesiaReady === "1") return;
-  section.dataset.symplethesiaReady = "1";
+  const allowed = await browser.runtime.sendMessage({ type: "piano-family:symplethesia:ready" }).catch(() => false);
+  if (!allowed || section.dataset.symplethesiaReady === "1") return;
 
   window.addEventListener("message", async ({ origin, source, data }) => {
     if (source !== window || origin !== location.origin ||
@@ -21,4 +23,5 @@
       result,
     }, location.origin);
   });
+  section.dataset.symplethesiaReady = "1";
 })();

@@ -76,8 +76,11 @@
             <a class="quiet" href="{{ midiano_url }}?mode=song" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Midiano seul') }} ↗</a>
           </div>
           <div class="player-help" data-player-help="symplethesia" id="symplethesia-help-{{ song.id }}" hidden>
-            <p class="hint">{{ t('Le module Firefox ouvre le morceau automatiquement. Tu peux aussi télécharger le MIDI puis l’importer dans Symplethesia.') }}</p>
+            <p class="hint">{{ t('Avec le module Firefox déjà chargé, clique sur son icône dans cet onglet pour autoriser la bibliothèque. Le ZIP ci-dessous est déjà configuré pour cette adresse.') }}</p>
+            <a class="quiet" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer"
+               data-symplethesia-manual>{{ t('Télécharger le MIDI et ouvrir Symplethesia') }} ↗</a>
             <a class="quiet" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer">{{ t('Ouvrir Symplethesia seul') }} ↗</a>
+            <a class="quiet" href="{{ url_for('symplethesia_extension') }}">{{ t('Télécharger le module Firefox') }}</a>
             <a class="quiet" href="https://github.com/ZA512/ytpiano2sheet#play-directly-in-symplethesia-with-firefox"
                target="_blank" rel="noopener noreferrer">{{ t('Installer le module Firefox') }} ↗</a>
           </div>

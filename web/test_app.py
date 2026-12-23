@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import cv2
 from dotenv import dotenv_values
@@ -355,6 +356,25 @@ class FamilyAppTest(unittest.TestCase):
             db.execute('UPDATE midiano_links SET expires_at=0')
         self.assertEqual(player.get(expired['path'], headers=cors).status_code, 404)
         self.assertEqual(alice.get(expired['status']).status_code, 404)
+
+    def test_symplethesia_zip_is_configured_for_the_library_address(self):
+        endpoint = '/players/symplethesia/firefox.zip'
+        self.assertEqual(self.app.test_client().get(endpoint).status_code, 302)
+        alice = self.app.test_client()
+        address = 'http://192.168.10.2:8070'
+        with alice.session_transaction(base_url=address) as session:
+            session['user'] = 'alice'
+        with alice.get(endpoint, base_url=address) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('piano-en-famille-symplethesia.zip', response.headers['Content-Disposition'])
+            with ZipFile(BytesIO(response.data)) as bundle:
+                manifest = json.loads(bundle.read('manifest.json'))
+                self.assertEqual(manifest['content_scripts'][0]['matches'], ['*://192.168.10.2/*'])
+                self.assertEqual(manifest['host_permissions'],
+                                 ['https://app.symplethesia.com/*', '*://192.168.10.2/*'])
+                self.assertNotIn('optional_host_permissions', manifest)
+                self.assertIn(b'const configuredLibraryHost = "192.168.10.2:8070";', bundle.read('config.js'))
+                self.assertIn('LICENSE', bundle.namelist())
 
     def test_youtube_list_validates_before_adding_and_preserves_order(self):
         alice = self.sign_in('alice')

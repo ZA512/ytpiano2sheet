@@ -325,6 +325,9 @@ if (library && library.querySelector("[data-search]")) {
     });
     const player = entry.querySelector("[data-player]");
     player.addEventListener("click", () => playInSymplethesia(entry, player));
+    entry.querySelector("[data-symplethesia-manual]").addEventListener("click", () => {
+      download(entry, t("MIDI téléchargé. Dans Symplethesia, clique sur Open file pour l’importer."));
+    });
     const midiano = entry.querySelector("[data-midiano]");
     midiano.addEventListener("click", () => playInMidiano(entry, midiano));
     entry.querySelector("[data-midiano-manual]").addEventListener("click", () => {

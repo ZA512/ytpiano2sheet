@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Piano en famille pour Symplethesia",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ouvre dans Symplethesia un MIDI sélectionné dans la bibliothèque Piano en famille.",
   "browser_specific_settings": {
     "gecko": {
@@ -13,7 +13,7 @@
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://app.symplethesia.com/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
-  "background": { "scripts": ["player.js", "background.js"] },
+  "background": { "scripts": ["config.js", "player.js", "background.js"] },
   "content_scripts": [
     {
       "matches": ["http://localhost/*", "http://127.0.0.1/*"],

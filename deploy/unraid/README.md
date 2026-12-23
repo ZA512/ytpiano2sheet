@@ -53,7 +53,9 @@ Dans **Compose Manager**, colle ces réglages dans **Edit Stack → ENV File**, 
 
 Ouvre ensuite `http://IP_DE_TON_UNRAID:8000`. Chaque membre clique sur **Première connexion**, saisit son identifiant et choisit son mot de passe. Pendant cette étape, la première personne qui choisit un mot de passe pour un identifiant le revendique. Une fois enregistré, le mot de passe est haché dans la base SQLite du dossier `appdata`. Garde ce dossier quand tu recrées les conteneurs. Retirer un identifiant de `YTPIANO2SHEET_LOGINS` désactive son accès web au prochain redémarrage du service, sauf s'il figure aussi dans les anciens comptes JSON.
 
-Si `YTPIANO2SHEET_AUTH_JSON` contient déjà des comptes, conserve sa valeur pour garder leurs mots de passe. Pour une nouvelle installation, laisse cette variable vide. Si tu utilises le module Firefox, clique une fois sur son icône depuis la bibliothèque Unraid pour autoriser cette adresse.
+Si `YTPIANO2SHEET_AUTH_JSON` contient déjà des comptes, conserve sa valeur pour garder leurs mots de passe. Pour une nouvelle installation, laisse cette variable vide.
+
+Pour ouvrir un MIDI dans Symplethesia sur Firefox ou Zen, télécharge le module depuis le bouton **Symplethesia** de la bibliothèque. Le ZIP contient déjà ton adresse Unraid. Charge-le via `about:debugging#/runtime/this-firefox`, puis recharge la bibliothèque. Si tu utilises le module générique du dépôt, clique sur son icône dans l’onglet de la bibliothèque pour autoriser cette adresse.
 
 ## Sauvegardes et récupération de la bibliothèque
 
