@@ -14,6 +14,7 @@ from uuid import uuid4
 from werkzeug.security import generate_password_hash
 
 from web.accounts import MAX_PASSWORD_LENGTH, USERNAME_PATTERN, minimum_password_length
+from web.song_metadata import read_song_metadata, song_metadata_path, write_song_metadata
 from web.storage import data_directory, database, initialize, midi_file, safe_title
 
 MIDI_EXTENSIONS = {'.mid', '.midi'}
@@ -88,13 +89,16 @@ def import_midis(directory, owner):
             continue
         source = hashlib.sha256(data).hexdigest()
         job_id = uuid4().hex
+        title = safe_title(path.stem)
         with database(root) as db:
             cursor = db.execute("""
                 INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
                 VALUES (?, ?, 'import', ?, ?, '', 0, 'ready') ON CONFLICT DO NOTHING
-            """, (job_id, owner, source, safe_title(path.stem)))
+            """, (job_id, owner, source, title))
             if cursor.rowcount:
-                (root / 'midi' / f'{job_id}.mid').write_bytes(data)
+                target = root / 'midi' / f'{job_id}.mid'
+                write_song_metadata(target, title)
+                target.write_bytes(data)
                 count += 1
     print(f'{count} MIDI ajoutés.')
 
@@ -119,24 +123,30 @@ def rebuild_library(root):
             elif song['kind'] == 'import':
                 missing_imports[song['source']] = song['id']
 
-        for path in sorted(folder.rglob('*')):
-            if path.suffix.lower() not in MIDI_EXTENSIONS or path in paths or path.is_symlink() or not path.is_file():
-                continue
+        unindexed = (path for path in folder.rglob('*') if path.suffix.lower() in MIDI_EXTENSIONS
+                     and path not in paths and not path.is_symlink() and path.is_file())
+        # Prefer the copy with metadata when recovering identical files.
+        for path in sorted(unindexed, key=lambda path: (not song_metadata_path(path).is_file(), path)):
             data = read_midi(path)
             if data is None:
                 continue
             digest = hashlib.sha256(data).hexdigest()
             if digest in digests:
                 continue
+            title, video_id = read_song_metadata(path)
             relative = path.relative_to(folder).as_posix()
-            if digest in missing_imports:
-                db.execute('UPDATE jobs SET midi_path=? WHERE id=?', (relative, missing_imports[digest]))
+            kind = 'youtube' if video_id else 'import'
+            source = video_id or digest
+            existing_id = missing_imports.pop(digest, None)
+            if existing_id:
+                db.execute('UPDATE jobs SET midi_path=?, kind=?, source=? WHERE id=?',
+                           (relative, kind, source, existing_id))
                 reconnected += 1
             else:
                 db.execute("""
                     INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state, midi_path)
-                    VALUES (?, 'import', 'import', ?, ?, '', 0, 'ready', ?)
-                """, (uuid4().hex, digest, safe_title(path.stem), relative))
+                    VALUES (?, 'import', ?, ?, ?, '', 0, 'ready', ?)
+                """, (uuid4().hex, kind, source, title, relative))
                 added += 1
             digests.add(digest)
     print(f'{added} MIDI ajoutés, {reconnected} fichiers rattachés à une entrée existante.')

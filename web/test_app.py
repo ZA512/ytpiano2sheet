@@ -7,6 +7,7 @@ from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import time
 import unittest
@@ -22,6 +23,7 @@ from test_ytpiano2sheet import FPS, H, NOTES, TOP, W, frame
 from web.app import create_app
 from web.backup import backup_library
 from web.manage import add_user, rebuild_library
+from web.song_metadata import backfill_song_metadata, song_metadata_path
 from web.source import youtube_id
 from web.storage import SCHEMA, database, initialize
 from web.worker import acquire, process_one, youtube_failure
@@ -250,6 +252,8 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual([step['status'] for step in complete['steps']], ['done', 'done', 'done'])
         self.assertIsNone(complete['progress'])
         job_id = job['id']
+        self.assertEqual(json.loads((self.root / 'midi' / f'{job_id}.mid.song.json').read_text(encoding='utf-8')),
+                         {'title': 'Étude familiale'})
         midi = mido.MidiFile(self.root / 'midi' / f'{job_id}.mid')
         expected = Counter(p for _, _, p in fold([(start, start + duration, pitch) for start, duration, pitch in NOTES], 36, 96))
         actual = Counter(event.note for track in midi.tracks for event in track if event.type == 'note_on' and event.velocity)
@@ -409,6 +413,43 @@ class FamilyAppTest(unittest.TestCase):
             'library-2026-10-24.sqlite3', 'library-2026-11-25.sqlite3', 'library-2026-12-20.sqlite3',
             'library-2026-12-22.sqlite3', 'manual.sqlite3',
         ])
+
+    def test_song_metadata_restores_display_title_and_youtube_duplicate_detection(self):
+        stored = self.root / 'midi' / '8be867b636214245a464281a91d63721.mid'
+        mido.MidiFile().save(stored)
+        title = 'Étude depuis YouTube'
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES (?, 'alice', 'youtube', 'abcdefghijk', ?, '61', 0, 'ready')
+            """, (stored.stem, title))
+        backfill_song_metadata(self.root)
+        sidecar = song_metadata_path(stored)
+        self.assertEqual(json.loads(sidecar.read_text(encoding='utf-8')), {
+            'title': title,
+            'youtube_url': 'https://www.youtube.com/watch?v=abcdefghijk',
+        })
+
+        recovered = self.root / 'recovered'
+        midi_dir = recovered / 'midi'
+        midi_dir.mkdir(parents=True)
+        shutil.copyfile(stored, midi_dir / 'a-copy-without-metadata.mid')
+        shutil.copyfile(stored, midi_dir / stored.name)
+        shutil.copyfile(sidecar, midi_dir / sidecar.name)
+        with redirect_stdout(StringIO()):
+            rebuild_library(recovered)
+        with database(recovered) as db:
+            jobs = [tuple(row) for row in db.execute('SELECT owner, kind, source, title, midi_path FROM jobs')]
+        self.assertEqual(jobs, [('import', 'youtube', 'abcdefghijk', title, stored.name)])
+
+        self.app = create_app(recovered, {'session_key': 'x' * 64, 'users': {
+            'alice': generate_password_hash('phrase de test familiale'),
+        }})
+        alice = self.sign_in('alice')
+        self.assertIn(title, alice.get('/').text)
+        self.post(alice, '/convert', url='https://youtu.be/abcdefghijk')
+        self.assertIn('Ce MIDI est déjà dans la bibliothèque.', alice.get('/convert').text)
+        self.assertFalse(process_one(recovered))
 
     def test_youtube_retry_and_cooldown_survive_between_worker_runs(self):
         alice = self.sign_in('alice')

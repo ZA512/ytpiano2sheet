@@ -14,6 +14,10 @@ class YouTubeListError(ValueError):
         self.values = values
 
 
+def youtube_watch_url(video_id):
+    return f'https://www.youtube.com/watch?v={video_id}'
+
+
 def youtube_id(source):
     try:
         url = urlsplit(source.strip())

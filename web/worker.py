@@ -19,7 +19,8 @@ import time
 from ytpiano2sheet import VIDEO_FORMAT
 from web.backup import backup_library
 from web.job_progress import parse_progress
-from web.source import VIDEO_EXTENSIONS
+from web.song_metadata import backfill_song_metadata, write_song_metadata
+from web.source import VIDEO_EXTENSIONS, youtube_watch_url
 from web.storage import data_directory, database, initialize, safe_title
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -158,7 +159,7 @@ def acquire(root, video_id, *, progress=None):
         except (ValueError, KeyError, TypeError):
             pass
 
-    url = f'https://www.youtube.com/watch?v={video_id}'
+    url = youtube_watch_url(video_id)
     with tempfile.TemporaryDirectory(dir=root / 'work') as temporary:
         temp = Path(temporary)
         code, output = run_command([
@@ -215,10 +216,12 @@ def convert(root, job):
             raise ConversionError('Aucun MIDI généré. Vérifie que le clavier et les barres sont visibles.')
         midi = files[0]
         tracks = midi.with_suffix('.tracks.json')
+        target = root / 'midi' / f'{job_id}.mid'
         update(root, job_id, 'publishing', title=title)
+        write_song_metadata(target, title, video_id=job['source'] if job['kind'] == 'youtube' else None)
         if tracks.is_file():
-            tracks.replace(root / 'midi' / f'{job_id}.tracks.json')
-        midi.replace(root / 'midi' / f'{job_id}.mid')
+            tracks.replace(target.with_suffix('.tracks.json'))
+        midi.replace(target)
     warning = 'Octave estimée. Vérifie le registre dans le MIDI.' if 'keyboard octave is uncertain' in output else None
     youtube_available_at = int(time.time()) + YOUTUBE_SUCCESS_DELAY if job['kind'] == 'youtube' else None
     update(root, job_id, 'ready', title=title, warning=warning, youtube_available_at=youtube_available_at)
@@ -270,6 +273,7 @@ def main():
                 UPDATE jobs SET state='queued', progress=NULL
                 WHERE state IN ('downloading', 'converting', 'publishing')
             """)
+        backfill_song_metadata(root)
         last_backup_day = None
         next_backup_check = 0
         while True:

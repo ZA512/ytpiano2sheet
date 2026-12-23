@@ -65,7 +65,9 @@ docker compose run --rm --no-deps -v "/path/to/midi:/import:ro" worker \
   python -m web.manage import /import --owner alice
 ```
 
-To rebuild the catalog from the files already in the application's `midi/` directory, run `docker compose exec worker python -m web.manage rebuild-library`. The command registers missing files in place with owner `import` and skips files already indexed or identical to a registered MIDI. Titles come from the filenames. Old YouTube IDs and user settings require the original database or one of its backups.
+To rebuild the catalog from the files already in the application's `midi/` directory, run `docker compose exec worker python -m web.manage rebuild-library`. The command registers missing files in place with owner `import` and skips files already indexed or identical to a registered MIDI.
+
+The app writes a `<file>.mid.song.json` next to each new MIDI with its display title and, for YouTube conversions, its source URL. On startup the worker also writes missing metadata for MIDI files whose original catalog entries are still available. Keep the JSON files with the MIDI files. Reconstruction uses them to restore titles and recognize already converted YouTube links. For older files without metadata, it uses the filenames. Account and favorite recovery requires a database backup.
 
 The worker takes one consistent SQLite snapshot per UTC day in `backups/` under the data directory. It keeps the last seven days and the newest snapshot from each of the last six calendar months. A snapshot selected by both rules is stored once.
 

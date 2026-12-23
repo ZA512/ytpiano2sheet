@@ -65,7 +65,9 @@ Si tu as encore les fichiers dans le sous-dossier `midi/` du répertoire de donn
 docker exec piano-worker-1 python -m web.manage rebuild-library
 ```
 
-La commande ajoute les MIDI manquants sous le propriétaire `import` en utilisant leurs noms de fichier. Elle laisse les fichiers en place et ignore les MIDI déjà référencés ou identiques à un MIDI de la bibliothèque. Une sauvegarde de la base est nécessaire pour retrouver les anciens titres qui n’apparaissent pas dans les noms de fichier, les liens YouTube, les comptes et les favoris.
+La commande ajoute les MIDI manquants sous le propriétaire `import`. Elle laisse les fichiers en place et ignore les MIDI déjà référencés ou identiques à un MIDI de la bibliothèque.
+
+Garde les fichiers `<fichier>.mid.song.json` à côté des MIDI. Ils contiennent les titres affichables et les liens des conversions YouTube. Le worker les crée aussi au démarrage pour les anciens morceaux encore référencés dans la base. La reconstruction les utilise pour retrouver les titres et reconnaître les liens déjà convertis. Pour les fichiers sans ce JSON, elle utilise le nom du fichier. Les comptes et favoris se récupèrent depuis une sauvegarde SQLite.
 
 ## Mettre à jour après un push
 
