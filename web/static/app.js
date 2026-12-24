@@ -75,6 +75,7 @@ if (library && library.querySelector("[data-search]")) {
   const entries = Array.from(list.children);
   const search = library.querySelector("[data-search]");
   const sort = library.querySelector("[data-sort]");
+  const levelFilter = library.querySelector("[data-level-filter]");
   const favorites = library.querySelector("[data-favorites]");
   const collator = new Intl.Collator(document.documentElement.lang, { sensitivity: "base" });
   const normalize = text => text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
@@ -92,7 +93,9 @@ if (library && library.querySelector("[data-search]")) {
     let shown = 0;
     const ordered = [...entries].sort(orders[sort.value]);
     for (const [index, entry] of ordered.entries()) {
-      entry.hidden = !normalize(entry.dataset.title).includes(query) || (onlyFavorites && entry.dataset.favorite !== "1");
+      const match = normalize(entry.dataset.title).includes(query) || normalize(entry.dataset.owner).includes(query);
+      const levelMatches = levelFilter.value === "all" || entry.dataset.level === levelFilter.value;
+      entry.hidden = !match || !levelMatches || (onlyFavorites && entry.dataset.favorite !== "1");
       shown += Number(!entry.hidden);
       if (list.children[index] !== entry) list.insertBefore(entry, list.children[index]);
     }
@@ -103,6 +106,7 @@ if (library && library.querySelector("[data-search]")) {
   }
   search.addEventListener("input", renderList);
   sort.addEventListener("change", renderList);
+  levelFilter.addEventListener("change", renderList);
   favorites.addEventListener("click", () => {
     favorites.setAttribute("aria-pressed", String(favorites.getAttribute("aria-pressed") !== "true"));
     renderList();

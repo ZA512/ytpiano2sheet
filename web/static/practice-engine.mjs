@@ -27,6 +27,7 @@ export class PracticeTransport {
     this.position = 0;
     this.minimumStart = 0;
     this.mode = "listen";
+    this.muted = new Set();
     this.speed = 1;
     this.playing = false;
     this.expected = [];
@@ -86,7 +87,7 @@ export class PracticeTransport {
       this.nextGroup++;
       const required = new Set();
       for (const note of group.notes) {
-        if (note.start < this.minimumStart || (this.loop && note.start >= end)) continue;
+        if (this.muted.has(note.hand) || note.start < this.minimumStart || (this.loop && note.start >= end)) continue;
         if (this.mode === "both" || this.mode === note.hand) required.add(note.pitch);
         else notes.push(this.loop && note.end > end ? { ...note, end } : note);
       }

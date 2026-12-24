@@ -8,114 +8,146 @@
   </div>
   <section aria-label="{{ t('Morceaux MIDI') }}" data-library-list data-username="{{ username }}"
            data-midiano-url="{{ midiano_url }}">
-    <div class="toolbar" {% if not songs %}hidden{% endif %}>
-      <label class="search"><span class="sr-only">{{ t('Rechercher un morceau') }}</span>
-        <input data-search type="search" placeholder="{{ t('Rechercher un morceau…') }}" autocomplete="off">
-      </label>
-      <label class="sort"><span class="sr-only">{{ t('Trier les morceaux') }}</span>
-        <select data-sort>
-          <option value="recent">{{ t('Derniers ajouts') }}</option>
-          <option value="title">{{ t('Titre A–Z') }}</option>
-          <option value="tested">{{ t('Mes morceaux testés') }}</option>
-          <option value="family">{{ t('Les plus ouverts') }}</option>
-        </select>
-      </label>
-      <button type="button" class="quiet filter" data-favorites aria-pressed="false">{{ t('Mes favoris') }}</button>
-    </div>
-    <p class="list-count" data-count aria-live="polite">{{ t('{count} morceau' if songs|length == 1 else '{count} morceaux', count=songs|length) }}</p>
-    <div class="song-table" data-results {% if not songs %}hidden{% endif %}>
-      <div class="song-table-head" aria-hidden="true">
-        <span>{{ t('Titre') }}</span><span>{{ t('Ajouté par') }}</span><span title="{{ t('Mes ouvertures') }}">{{ t('Ouvertures') }}</span>
-      </div>
-      <ul class="song-list" data-songs>
-      {% for song in songs %}
-        {% set actions = activity[song.id] %}
-        {% set total = actions | sum(attribute='opens') %}
-        {% set warning = job_message(song.warning) %}
-        <li class="song" id="song-{{ song.id }}" data-title="{{ song.title }}" data-favorite="{{ song.favorite }}"
-            data-opens="{{ song.opens }}" data-total="{{ total }}" data-order="{{ loop.index0 }}"
-            data-filename="{{ song_filename(song) }}" data-opened="{{ url_for('opened', job_id=song.id) }}">
-          <div class="song-row">
-            <h2 class="song-title" title="{{ song.title }}">{{ song.title }}</h2>
-            <div class="song-meta">
-              <span class="song-owner" title="{{ t('Ajouté par {owner}', owner=song.owner) }}">
-                <span class="sr-only">{{ t('Ajouté par') }} </span>{{ song.owner }}
-              </span>
-              <span class="song-count">
-                <span class="sr-only">{{ t('Mes ouvertures') }} </span><span data-my-count>{{ song.opens }}</span>
-                <span class="count-unit" aria-hidden="true">{{ t('ouv.') }}</span>
-              </span>
-            </div>
-            <div class="song-actions">
-              <form method="post" action="{{ url_for('favorite', job_id=song.id) }}" data-favorite-form>
-                <input type="hidden" name="csrf" value="{{ csrf }}">
-                <button type="submit" class="quiet song-icon-button favorite" aria-pressed="{{ 'true' if song.favorite else 'false' }}"
-                        aria-label="{{ t('Favori') }}" title="{{ t('Favori') }}">{{ '★' if song.favorite else '☆' }}</button>
-              </form>
-              <form method="post" action="{{ url_for('song_file', job_id=song.id) }}" data-download-form>
-                <input type="hidden" name="csrf" value="{{ csrf }}">
-                <button class="quiet song-icon-button" type="submit" aria-label="{{ t('Télécharger le MIDI') }}" title="{{ t('Télécharger le MIDI') }}">
-                  <span class="download-icon" aria-hidden="true"></span>
-                </button>
-              </form>
-              <a class="quiet song-icon-button local-player-link" href="{{ url_for('practice', job_id=song.id) }}"
-                 aria-label="{{ t('Jouer dans le lecteur intégré') }}" title="{{ t('Jouer dans le lecteur intégré') }}">
-                <span class="play-icon" aria-hidden="true"></span>
-              </a>
-              <button class="quiet song-icon-button" type="button" data-midiano="{{ url_for('midiano_link', job_id=song.id) }}"
-                      aria-label="{{ t('Ouvrir ce MIDI dans Midiano') }}" title="{{ t('Ouvrir ce MIDI dans Midiano') }}">
-                <span class="player-icon midiano-icon" aria-hidden="true">M</span>
-              </button>
-              <a class="quiet song-icon-button" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer"
-                 data-symplethesia aria-label="{{ t('Ouvrir Symplethesia et télécharger le MIDI') }}"
-                 title="{{ t('Ouvrir Symplethesia et télécharger le MIDI') }}">
-                <span class="player-icon symplethesia-icon" aria-hidden="true">S</span>
-              </a>
-            </div>
+    <div class="catalog-workspace">
+      <aside class="catalog-filters" {% if not songs %}hidden{% endif %}>
+        <h2>{{ t('Filtres') }}</h2>
+        <button type="button" class="quiet filter" data-favorites aria-pressed="false">{{ t('Mes favoris') }}</button>
+        <label class="level-filter">{{ t('Niveau') }}
+          <select data-level-filter>
+            <option value="all">{{ t('Tous les niveaux') }}</option>
+            {% for value, label in levels.items() %}<option value="{{ value }}">{{ t(label) }}</option>{% endfor %}
+            <option value="">{{ t('Sans niveau') }}</option>
+          </select>
+        </label>
+        <label class="sort">{{ t('Trier les morceaux') }}
+          <select data-sort>
+            <option value="recent">{{ t('Derniers ajouts') }}</option>
+            <option value="title">{{ t('Titre A–Z') }}</option>
+            <option value="tested">{{ t('Mes morceaux testés') }}</option>
+            <option value="family">{{ t('Les plus ouverts') }}</option>
+          </select>
+        </label>
+      </aside>
+      <div class="catalog-main">
+        <div class="toolbar" {% if not songs %}hidden{% endif %}>
+          <label class="search"><span class="sr-only">{{ t('Rechercher un morceau') }}</span>
+            <input data-search type="search" placeholder="{{ t('Rechercher un titre ou un membre…') }}" autocomplete="off">
+          </label>
+        </div>
+        <p class="list-count" data-count aria-live="polite">{{ t('{count} morceau' if songs|length == 1 else '{count} morceaux', count=songs|length) }}</p>
+        <div class="song-table" data-results {% if not songs %}hidden{% endif %}>
+          <div class="song-table-head" aria-hidden="true">
+            <span>{{ t('Titre') }}</span><span>{{ t('Niveau') }}</span><span>{{ t('Ajouté par') }}</span>
+            <span title="{{ t('Mes ouvertures') }}">{{ t('Ouvertures') }}</span>
           </div>
-          <p class="hint action-status" data-action-status aria-live="polite" hidden></p>
-          <details class="song-details">
-            <summary class="quiet song-icon-button" title="{{ warning or t('Détails du morceau') }}">
-              <span class="sr-only">{{ t('Détails du morceau avec avertissement d’octave' if warning else 'Détails du morceau') }}</span><span aria-hidden="true">⋯</span>
-              {% if warning %}<span class="song-warning-dot" aria-hidden="true"></span>{% endif %}
-            </summary>
-            <div class="song-detail-body">
-              <p class="song-detail-title">{{ song.title }}</p>
-              {% if warning %}<p class="song-warning">{{ warning }}</p>{% endif %}
-              <p class="hint" data-family-count>{{ t('{count} ouverture dans la famille' if total == 1 else '{count} ouvertures dans la famille', count=total) }}</p>
-              <ul class="activity" data-activity {% if not actions %}hidden{% endif %}>
-                {% for action in actions %}<li data-activity-user="{{ action.username }}">{{ action.username }} <span>{{ action.opens }}</span></li>{% endfor %}
-              </ul>
-              <button type="button" class="secondary" data-share hidden>{{ t('Partager le MIDI') }}</button>
-              {% if tracks[song.id] %}
-                <form class="hands" method="post" action="{{ url_for('hands', job_id=song.id) }}">
-                  <h3>{{ t('Pistes et mains') }}</h3>
-                  <input type="hidden" name="csrf" value="{{ csrf }}">
-                  {% for track in tracks[song.id] %}
-                    <label>
-                      <span><i class="swatch" data-color="{{ track.color or '' }}"></i>{{ t('Piste {track}', track=track.track) }} {% if not track.color %}<small>· {{ t('couleur indéterminée') }}</small>{% endif %}</span>
-                      <select name="track-{{ track.track }}">
-                        <option value="" {% if not track.hand %}selected{% endif %}>{{ t('Sans attribution') }}</option>
-                        <option value="left" {% if track.hand == 'left' %}selected{% endif %}>{{ t('Main gauche') }}</option>
-                        <option value="right" {% if track.hand == 'right' %}selected{% endif %}>{{ t('Main droite') }}</option>
+          <ul class="song-list" data-songs>
+          {% for song in songs %}
+            {% set actions = activity[song.id] %}
+            {% set total = actions | sum(attribute='opens') %}
+            {% set warning = job_message(song.warning) %}
+            {% set suggested = title_level(song.title) %}
+            {% set level = suggested if song.level is none else song.level %}
+            <li class="song" id="song-{{ song.id }}" data-title="{{ song.title }}" data-favorite="{{ song.favorite }}"
+                data-owner="{{ song.owner }}" data-level="{{ level }}"
+                data-opens="{{ song.opens }}" data-total="{{ total }}" data-order="{{ loop.index0 }}"
+                data-filename="{{ song_filename(song) }}" data-opened="{{ url_for('opened', job_id=song.id) }}">
+              <div class="song-row">
+                <h2 class="song-title" title="{{ song.title }}">{{ song.title }}</h2>
+                <div class="song-meta">
+                  <span class="song-level" {% if not level %}aria-hidden="true"{% endif %}>
+                    {% if level %}<span class="level-tag {{ level }}" title="{{ t('Déduit du titre' if song.level is none else 'Ton niveau') }}">{{ t(levels[level]) }}</span>{% endif %}
+                  </span>
+                  <span class="song-owner" title="{{ t('Ajouté par {owner}', owner=song.owner) }}">
+                    <span class="sr-only">{{ t('Ajouté par') }} </span>{{ song.owner }}
+                  </span>
+                  <span class="song-count">
+                    <span class="sr-only">{{ t('Mes ouvertures') }} </span><span data-my-count>{{ song.opens }}</span>
+                    <span class="count-unit" aria-hidden="true">{{ t('ouv.') }}</span>
+                  </span>
+                </div>
+                <div class="song-actions">
+                  <form method="post" action="{{ url_for('favorite', job_id=song.id) }}" data-favorite-form>
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button type="submit" class="quiet song-icon-button favorite" aria-pressed="{{ 'true' if song.favorite else 'false' }}"
+                            aria-label="{{ t('Favori') }}" title="{{ t('Favori') }}">{{ '★' if song.favorite else '☆' }}</button>
+                  </form>
+                  <form method="post" action="{{ url_for('song_file', job_id=song.id) }}" data-download-form>
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button class="quiet song-icon-button" type="submit" aria-label="{{ t('Télécharger le MIDI') }}" title="{{ t('Télécharger le MIDI') }}">
+                      <span class="download-icon" aria-hidden="true"></span>
+                    </button>
+                  </form>
+                  <a class="quiet song-icon-button local-player-link" href="{{ url_for('practice', job_id=song.id) }}"
+                     aria-label="{{ t('Jouer dans le lecteur intégré') }}" title="{{ t('Jouer dans le lecteur intégré') }}">
+                    <span class="play-icon" aria-hidden="true"></span>
+                  </a>
+                  <button class="quiet song-icon-button" type="button" data-midiano="{{ url_for('midiano_link', job_id=song.id) }}"
+                          aria-label="{{ t('Ouvrir ce MIDI dans Midiano') }}" title="{{ t('Ouvrir ce MIDI dans Midiano') }}">
+                    <span class="player-icon midiano-icon" aria-hidden="true">M</span>
+                  </button>
+                  <a class="quiet song-icon-button" href="https://app.symplethesia.com/" target="_blank" rel="noopener noreferrer"
+                     data-symplethesia aria-label="{{ t('Ouvrir Symplethesia et télécharger le MIDI') }}"
+                     title="{{ t('Ouvrir Symplethesia et télécharger le MIDI') }}">
+                    <span class="player-icon symplethesia-icon" aria-hidden="true">S</span>
+                  </a>
+                </div>
+              </div>
+              <p class="hint action-status" data-action-status aria-live="polite" hidden></p>
+              <details class="song-details">
+                <summary class="quiet song-icon-button" title="{{ warning or t('Détails du morceau') }}">
+                  <span class="sr-only">{{ t('Détails du morceau avec avertissement d’octave' if warning else 'Détails du morceau') }}</span><span aria-hidden="true">⋯</span>
+                  {% if warning %}<span class="song-warning-dot" aria-hidden="true"></span>{% endif %}
+                </summary>
+                <div class="song-detail-body">
+                  <p class="song-detail-title">{{ song.title }}</p>
+                  {% if warning %}<p class="song-warning">{{ warning }}</p>{% endif %}
+                  <p class="hint" data-family-count>{{ t('{count} ouverture dans la famille' if total == 1 else '{count} ouvertures dans la famille', count=total) }}</p>
+                  <ul class="activity" data-activity {% if not actions %}hidden{% endif %}>
+                    {% for action in actions %}<li data-activity-user="{{ action.username }}">{{ action.username }} <span>{{ action.opens }}</span></li>{% endfor %}
+                  </ul>
+                  <button type="button" class="secondary" data-share hidden>{{ t('Partager le MIDI') }}</button>
+                  <form class="song-level-form" method="post" action="{{ url_for('level', job_id=song.id) }}">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <label>{{ t('Ton niveau') }}
+                      <select name="level">
+                        <option value="auto" {% if song.level is none %}selected{% endif %}>{{ t('Automatique') }}{% if suggested %} · {{ t(levels[suggested]) }}{% endif %}</option>
+                        <option value="" {% if song.level == '' %}selected{% endif %}>{{ t('Sans niveau') }}</option>
+                        {% for value, label in levels.items() %}<option value="{{ value }}" {% if song.level == value %}selected{% endif %}>{{ t(label) }}</option>{% endfor %}
                       </select>
                     </label>
-                  {% endfor %}
-                  <button class="secondary" type="submit">{{ t('Enregistrer mes choix') }}</button>
-                </form>
-              {% endif %}
-            </div>
-          </details>
-        </li>
-      {% endfor %}
-      </ul>
+                    <button class="secondary" type="submit">{{ t('Enregistrer') }}</button>
+                  </form>
+                  {% if tracks[song.id] %}
+                    <form class="hands" method="post" action="{{ url_for('hands', job_id=song.id) }}">
+                      <h3>{{ t('Pistes et mains') }}</h3>
+                      <input type="hidden" name="csrf" value="{{ csrf }}">
+                      {% for track in tracks[song.id] %}
+                        <label>
+                          <span><i class="swatch" data-color="{{ track.color or '' }}"></i>{{ t('Piste {track}', track=track.track) }} {% if not track.color %}<small>· {{ t('couleur indéterminée') }}</small>{% endif %}</span>
+                          <select name="track-{{ track.track }}">
+                            <option value="" {% if not track.hand %}selected{% endif %}>{{ t('Sans attribution') }}</option>
+                            <option value="left" {% if track.hand == 'left' %}selected{% endif %}>{{ t('Main gauche') }}</option>
+                            <option value="right" {% if track.hand == 'right' %}selected{% endif %}>{{ t('Main droite') }}</option>
+                          </select>
+                        </label>
+                      {% endfor %}
+                      <button class="secondary" type="submit">{{ t('Enregistrer mes choix') }}</button>
+                    </form>
+                  {% endif %}
+                </div>
+              </details>
+            </li>
+          {% endfor %}
+          </ul>
+        </div>
+        {% if not songs %}
+          <div class="panel empty"><h2>{{ t('La bibliothèque est vide') }}</h2><p>{{ t('Convertis une première vidéo pour ajouter un morceau.') }}</p>
+            <a class="primary" href="{{ url_for('conversion') }}">{{ t('Convertir une vidéo') }}</a></div>
+        {% else %}
+          <p class="panel empty" data-no-results hidden>{{ t('Aucun morceau ne correspond à la recherche.') }}</p>
+        {% endif %}
+      </div>
     </div>
-    {% if not songs %}
-      <div class="panel empty"><h2>{{ t('La bibliothèque est vide') }}</h2><p>{{ t('Convertis une première vidéo pour ajouter un morceau.') }}</p>
-        <a class="primary" href="{{ url_for('conversion') }}">{{ t('Convertir une vidéo') }}</a></div>
-    {% else %}
-      <p class="panel empty" data-no-results hidden>{{ t('Aucun morceau ne correspond à la recherche.') }}</p>
-    {% endif %}
     <p class="notice error player-error" data-player-error role="status" hidden></p>
   </section>
 {% endblock %}

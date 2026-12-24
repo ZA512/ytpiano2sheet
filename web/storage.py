@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS hand_choices (
     hand TEXT NOT NULL CHECK (hand IN ('', 'left', 'right')),
     PRIMARY KEY (job_id, username, track)
 );
+CREATE TABLE IF NOT EXISTS song_levels (
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    username TEXT NOT NULL,
+    level TEXT NOT NULL CHECK (level IN ('', 'easy', 'intermediate', 'advanced')),
+    PRIMARY KEY (job_id, username)
+);
 CREATE TABLE IF NOT EXISTS login_attempts (
     address TEXT PRIMARY KEY,
     since INTEGER NOT NULL,

@@ -19,6 +19,7 @@ import mido
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from web.accounts import MAX_PASSWORD_LENGTH, auth_configuration, minimum_password_length, stored_session_key
+from web.difficulty import LEVELS, title_level
 from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
 from web.practice import piano_roll
@@ -210,10 +211,11 @@ def create_app(root=None, credentials=None):
         username = session['user']
         with database(root) as db:
             songs = db.execute("""
-                SELECT j.*, COALESCE(u.opens, 0) AS opens, COALESCE(u.favorite, 0) AS favorite
+                SELECT j.*, COALESCE(u.opens, 0) AS opens, COALESCE(u.favorite, 0) AS favorite, l.level
                 FROM jobs AS j LEFT JOIN usage AS u ON u.job_id=j.id AND u.username=?
+                LEFT JOIN song_levels AS l ON l.job_id=j.id AND l.username=?
                 WHERE j.state='ready' ORDER BY j.created DESC, j.rowid DESC
-            """, (username,)).fetchall()
+            """, (username, username)).fetchall()
             activity = defaultdict(list)
             for info in db.execute('SELECT job_id, username, opens FROM usage WHERE opens>0 ORDER BY opens DESC, username'):
                 activity[info['job_id']].append(info)
@@ -225,6 +227,7 @@ def create_app(root=None, credentials=None):
             tracks[job_id] = [dict(track, hand=hands.get((job_id, track['track']), track['hand']))
                               for track in metadata(song)]
         return render_template('library.html', songs=songs, activity=activity, tracks=tracks,
+                               levels=LEVELS, title_level=title_level,
                                job_message=partial(translate_job_message, language=g.language))
 
     def recent_jobs():
@@ -372,7 +375,10 @@ def create_app(root=None, credentials=None):
 
     @app.get('/songs/<job_id>/practice')
     def practice(job_id):
-        return render_template('practice.html', song=find_song(job_id))
+        song = find_song(job_id)
+        with database(root) as db:
+            catalog = db.execute("SELECT id, title FROM jobs WHERE state='ready' ORDER BY created DESC, rowid DESC").fetchall()
+        return render_template('practice.html', song=song, catalog=catalog)
 
     @app.get('/songs/<job_id>/notes')
     def practice_notes(job_id):
@@ -383,10 +389,12 @@ def create_app(root=None, credentials=None):
                 'SELECT track, hand FROM hand_choices WHERE job_id=? AND username=?', (job_id, session['user']),
             ))
         try:
-            notes = piano_roll(mido.MidiFile(midi_file(root, song)), hands)
+            roll = piano_roll(mido.MidiFile(midi_file(root, song)), hands)
         except (OSError, ValueError, EOFError, ZeroDivisionError):
             abort(400, 'Impossible de lire ce MIDI.')
-        return jsonify(notes=notes)
+        if roll['timing'] and song['kind'] in ('youtube', 'upload'):
+            roll['timing']['writtenTempo'] = False
+        return jsonify(roll)
 
     def midi_response(db, song, username, *, attachment):
         path = midi_file(root, song)
@@ -499,6 +507,22 @@ def create_app(root=None, credentials=None):
             db.execute('DELETE FROM hand_choices WHERE job_id=? AND username=?', (job_id, session['user']))
             db.executemany('INSERT INTO hand_choices VALUES (?, ?, ?, ?)', edits)
         flash('Tes choix de main ont été enregistrés.', 'success')
+        return redirect(url_for('library', _anchor=f'song-{job_id}'), code=303)
+
+    @app.post('/songs/<job_id>/level')
+    def level(job_id):
+        find_song(job_id)
+        level = request.form.get('level')
+        with database(root) as db:
+            if level == 'auto':
+                db.execute('DELETE FROM song_levels WHERE job_id=? AND username=?', (job_id, session['user']))
+            elif level == '' or level in LEVELS:
+                db.execute("""
+                    INSERT INTO song_levels(job_id, username, level) VALUES (?, ?, ?)
+                    ON CONFLICT(job_id, username) DO UPDATE SET level=excluded.level
+                """, (job_id, session['user'], level))
+            else:
+                abort(400, 'Choisis un niveau dans la liste.')
         return redirect(url_for('library', _anchor=f'song-{job_id}'), code=303)
 
     return app

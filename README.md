@@ -6,11 +6,11 @@ Convert a falling-note piano tutorial video to MIDI. This fork adds a shared [fa
 
 ## Family MIDI library
 
-Paste YouTube links or upload a video file to convert to MIDI. Everyone with an account can search and download the family's songs. Each account keeps its own favorites, open counts and hand assignments.
+Paste YouTube links or upload a video file to convert to MIDI. Everyone with an account can search and download the family's songs in the studio interface. Each account keeps its own favorites, open counts, difficulty choices and hand assignments.
 
 The web interface follows the browser's preferred supported language (English or French, including regional variants such as `en-GB` and `fr-CA`). French is used when the browser sends no supported language. To switch, change the language order in your browser and reload the page.
 
-![Family MIDI library with search, favorites, downloads and Symplethesia controls](docs/screenshots/family-midi-library.png)
+![Studio library with search, filters, difficulty and compact playback controls](docs/screenshots/family-midi-library.png)
 
 <details>
 <summary>Video conversion and progress</summary>
@@ -20,9 +20,16 @@ The web interface follows the browser's preferred supported language (English or
 </details>
 
 <details>
-<summary>Track and hand assignments</summary>
+<summary>Difficulty and hand assignments</summary>
 
 ![Song details with two colored MIDI tracks assigned to the left and right hands](docs/screenshots/track-hand-assignments.png)
+
+</details>
+
+<details>
+<summary>Built-in piano player</summary>
+
+![Studio player with falling notes, A–B markers, time display and practice controls](docs/screenshots/practice-studio.png)
 
 </details>
 
@@ -54,8 +61,10 @@ docker compose up -d --wait
 - The app checks each YouTube video ID against the shared library and queue before contacting YouTube. Existing MIDI files and pending videos are skipped. Select **Regenerate existing MIDI files** to create a new conversion while keeping the previous MIDI. The worker reuses the cached video if it is still available.
 - The worker processes YouTube links in order and waits two minutes after a successful conversion before starting the next one. After HTTP 403, it retries the same video after 5 minutes, then 10, 20 and so on. The queue and its deadlines stay in SQLite, so you can close the page and return to **My conversions** to see the progress and time remaining. Video uploads can still run when YouTube downloads are paused.
 - Other download errors appear in **My conversions**. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics, or use the upload form with a video file you have permission to use.
+- **My conversions** shows the stages of active and failed jobs. Completed jobs show **Ready** with shortcuts to the player and library.
 - If the video shows two keyboards, set **Calibration settings → Keyboard band** to the strike line and the bottom edge of the keyboard to read. For example, `30.5%:62%` measures both positions from the top of the original frame.
 - Use **⋯** next to a song to check octave warnings, assign each color track to a hand or share the MIDI on devices that support file sharing. Hand assignments affect the MIDI opened or downloaded by the account that saved them.
+- The library suggests a difficulty from cues such as **Easy Piano** and **Intermediate** in the title. Titles without a clear cue show no level. Use **⋯ → Your level** to set or clear your own level, and the **Level** filter to find pieces that suit you.
 - The **Play** icon opens the built-in piano player directly from the library.
 - The **M** icon opens the selected MIDI in Midiano using a single-use link that expires after two minutes. If Midiano stays on **Song Library**, use the library’s download icon and choose the file with **File** in Midiano. [Midiano file and URL support](https://midiano.com/settings/)
 - The **S** icon opens Symplethesia in a new tab and downloads the selected MIDI. Choose the file with **Open file** in Symplethesia. [Symplethesia web player](https://app.symplethesia.com/)
@@ -78,7 +87,9 @@ For local builds on Linux, set `APP_UID` and `APP_GID` before building if your a
 ### Practice with the built-in player
 
 - Choose **Listen** to hear the song, or a practice mode to wait for the notes you play. The player advances when all notes of the expected chord are held. In single-hand mode it plays the other hand. Use **⋯** in the library to change track assignments for your account.
-- Move the position slider and mark **Start A** and **End B** to repeat a section. Use **Loop A–B** to toggle the loop and the speed selector to slow down the song.
+- Use the slider for a rough position, then turn the mouse wheel over the slider or the piano roll to move by **0.10 s** per step. Hold **Shift** to move by **0.01 s**, regardless of the song's length.
+- Set **Start A** and **End B** at the cursor. Drag the horizontal markers on the roll or focus a marker and use the arrow keys to fine-tune it. Use **Loop A–B** to toggle repetition.
+- The metronome follows the MIDI tempo and meter as well as playback speed. An approximate value indicates a default, such as the nominal 120 BPM used for video conversions. Set **Manual BPM** when you know the original beat. Volume, note labels, lookahead and individual hand controls are available below the keyboard.
 - Use the on-screen piano or select **MIDI keyboard** after connecting a USB keyboard or pairing a Bluetooth MIDI keyboard with your device. If the browser offers **Bluetooth MIDI**, you can pair a BLE MIDI keyboard directly from the player.
 
 On Unraid, use an HTTPS address with a certificate trusted by your devices for MIDI and Bluetooth access. Set `YTPIANO2SHEET_HTTPS=1` when you serve the app through your HTTPS reverse proxy. MIDI and Bluetooth availability depends on the browser and operating system. Playback and the on-screen piano work without an external player or browser extension. [Web MIDI compatibility](https://developer.mozilla.org/en-US/docs/Web/API/Web_MIDI_API#browser_compatibility) · [Web Bluetooth compatibility](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API#browser_compatibility)

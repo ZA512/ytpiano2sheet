@@ -22,6 +22,10 @@ def piano_roll(midi, hands):
     sequences = tracks if midi.type == 2 else [merge(*tracks)]
     notes = []
     division = midi.ticks_per_beat
+    has_grid = division > 0 and midi.type != 2
+    tempos = [{'time': 0, 'beat': 0, 'microseconds': 500000}]
+    meters = [{'time': 0, 'beat': 0, 'numerator': 4, 'denominator': 4}]
+    written_tempo = written_meter = False
     for events in sequences:
         active = defaultdict(deque)
         previous_tick = seconds = 0
@@ -34,7 +38,14 @@ def piano_roll(midi, hands):
                 seconds += (tick - previous_tick) / ((30000 / 1001 if fps == 29 else fps) * frames)
             previous_tick = tick
             if message.type == 'set_tempo':
-                tempo = message.tempo
+                tempo = max(1, message.tempo)
+                if has_grid:
+                    written_tempo = True
+                    append_at_time(tempos, {'time': seconds, 'beat': tick / division, 'microseconds': tempo})
+            if message.type == 'time_signature' and has_grid and message.numerator > 0:
+                written_meter = True
+                append_at_time(meters, {'time': seconds, 'beat': tick / division, 'numerator': message.numerator,
+                                        'denominator': message.denominator})
             if message.type not in ('note_on', 'note_off') or message.channel == 9:
                 continue
             pitch = message.note
@@ -52,4 +63,15 @@ def piano_roll(midi, hands):
             for note in held:
                 note['end'] = max(note['start'] + 0.015, seconds)
                 notes.append(note)
-    return sorted(notes, key=lambda note: note['start'])
+    return {
+        'notes': sorted(notes, key=lambda note: note['start']),
+        'timing': dict(tempos=tempos, meters=meters, writtenTempo=written_tempo, writtenMeter=written_meter)
+        if has_grid else None,
+    }
+
+
+def append_at_time(events, event):
+    if events[-1]['time'] == event['time']:
+        events[-1] = event
+    else:
+        events.append(event)

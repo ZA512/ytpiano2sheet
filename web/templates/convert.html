@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ t('Convertir') }} · {{ t('Piano en famille') }}{% endblock %}
+{% block shell %}convert-shell{% endblock %}
 {% block content %}
   <div class="page-heading">
     <h1>{{ t('Convertir une vidéo') }}</h1>
@@ -25,25 +26,28 @@
         </label>
         <p class="hint" id="upload-limit">{{ t('Jusqu’à {size} Mio.', size=max_upload) }}</p>
       </div>
-      <div class="conversion-options">
-        <label>{{ t('Clavier de sortie') }}
-          <select name="keys">
-            {% for size in sizes %}<option value="{{ size }}" {% if size == '61' %}selected{% endif %}>{{ t('{size} touches', size=size) }}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="checkbox"><input type="checkbox" name="colors" value="1" checked> {{ t('Une piste par couleur') }}</label>
-      </div>
-      <details class="options">
-        <summary>{{ t('Réglages de calibration') }}</summary>
-        <div class="option-fields">
-          <label>{{ t('Touche blanche la plus basse') }} <input name="lowest" placeholder="G1" maxlength="8"></label>
-          <label>{{ t('Repère note et position') }} <input name="anchor" placeholder="C4@404" maxlength="24"></label>
-          <label class="keyboard-band">{{ t('Bande du clavier') }}
-            <input name="keyboard_band" placeholder="30.5%:62%" maxlength="32" aria-describedby="band-help">
-            <span class="hint" id="band-help">{{ t('Si deux claviers sont visibles, indique la ligne où tombent les barres et le bas du clavier à lire, en pixels ou en pourcentage de la hauteur.') }}</span>
+      <fieldset class="conversion-settings">
+        <legend>{{ t('Paramètres MIDI') }}</legend>
+        <div class="conversion-options">
+          <label>{{ t('Clavier de sortie') }}
+            <select name="keys">
+              {% for size in sizes %}<option value="{{ size }}" {% if size == '61' %}selected{% endif %}>{{ t('{size} touches', size=size) }}</option>{% endfor %}
+            </select>
           </label>
+          <label class="checkbox"><input type="checkbox" name="colors" value="1" checked> {{ t('Une piste par couleur') }}</label>
         </div>
-      </details>
+        <details class="options">
+          <summary>{{ t('Réglages de calibration') }}</summary>
+          <div class="option-fields">
+            <label>{{ t('Touche blanche la plus basse') }} <input name="lowest" placeholder="G1" maxlength="8"></label>
+            <label>{{ t('Repère note et position') }} <input name="anchor" placeholder="C4@404" maxlength="24"></label>
+            <label class="keyboard-band">{{ t('Bande du clavier') }}
+              <input name="keyboard_band" placeholder="30.5%:62%" maxlength="32" aria-describedby="band-help">
+              <span class="hint" id="band-help">{{ t('Si deux claviers sont visibles, indique la ligne où tombent les barres et le bas du clavier à lire, en pixels ou en pourcentage de la hauteur.') }}</span>
+            </label>
+          </div>
+        </details>
+      </fieldset>
       <button type="submit" class="primary">{{ t('Créer le MIDI') }}</button>
       <p class="hint" data-submit-status aria-live="polite" hidden></p>
     </form>

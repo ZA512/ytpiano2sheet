@@ -22,6 +22,7 @@ from werkzeug.security import generate_password_hash
 from test_ytpiano2sheet import FPS, H, NOTES, TOP, W, frame
 from web.app import MIDIANO_ORIGIN, create_app
 from web.backup import backup_library
+from web.difficulty import title_level
 from web.manage import add_user, rebuild_library
 from web.song_metadata import backfill_song_metadata, song_metadata_path
 from web.source import youtube_id
@@ -370,7 +371,9 @@ class FamilyAppTest(unittest.TestCase):
             """, (song_id,))
             db.execute("INSERT INTO hand_choices VALUES (?, 'alice', 1, 'right')", (song_id,))
         midi = mido.MidiFile(ticks_per_beat=480)
-        midi.add_track().append(mido.MetaMessage('set_tempo', tempo=1000000, time=480))
+        conductor = midi.add_track()
+        conductor.append(mido.MetaMessage('time_signature', numerator=3, denominator=4))
+        conductor.append(mido.MetaMessage('set_tempo', tempo=1000000, time=480))
         notes = midi.add_track('Left hand')
         notes.append(mido.Message('note_on', note=60, velocity=70))
         notes.append(mido.Message('note_on', note=60, velocity=0, time=960))
@@ -384,10 +387,37 @@ class FamilyAppTest(unittest.TestCase):
         bob = self.sign_in('bob')
         self.assertIn(play, alice.get('/').text)
         self.assertIn('Boucle A–B', alice.get(play).text)
-        piano_notes = alice.get(data).get_json()['notes']
+        roll = alice.get(data).get_json()
+        piano_notes = roll['notes']
         self.assertEqual(piano_notes, [{'start': 0, 'end': 1.5, 'pitch': 60, 'velocity': 70, 'hand': 'right'}])
+        self.assertEqual(roll['timing']['tempos'][-1], {'time': 0.5, 'beat': 1, 'microseconds': 1000000})
+        self.assertEqual(roll['timing']['meters'][0]['numerator'], 3)
         self.assertEqual(bob.get(data).get_json()['notes'][0]['hand'], 'left')
         self.assertEqual(alice.get('/songs/absent/notes').status_code, 404)
+
+    def test_title_levels_and_personal_overrides(self):
+        self.assertEqual(title_level('Étude (Easy Piano Tutorial)'), 'easy')
+        self.assertEqual(title_level('Piano Tutorial Medium'), 'intermediate')
+        self.assertEqual(title_level('Easy on Me'), '')
+        self.assertEqual(title_level('Étude (Easy to Advanced)'), '')
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES ('levels', 'alice', 'import', 'levels', 'Étude (Facile)', '61', 0, 'ready')
+            """)
+        mido.MidiFile().save(self.root / 'midi' / 'levels.mid')
+        endpoint = '/songs/levels/level'
+        self.assertIn('data-level="easy"', alice.get('/').text)
+        self.assertEqual(self.post(alice, endpoint, level='advanced').status_code, 303)
+        self.assertIn('data-level="advanced"', alice.get('/').text)
+        self.assertIn('data-level="easy"', bob.get('/').text)
+        self.assertEqual(self.post(alice, endpoint, level='').status_code, 303)
+        self.assertIn('data-level=""', alice.get('/').text)
+        self.assertEqual(self.post(alice, endpoint, level='auto').status_code, 303)
+        self.assertIn('data-level="easy"', alice.get('/').text)
+        self.assertEqual(self.post(alice, endpoint, level='invalid').status_code, 400)
 
     def test_youtube_list_validates_before_adding_and_preserves_order(self):
         alice = self.sign_in('alice')

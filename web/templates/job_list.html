@@ -1,6 +1,10 @@
 {% for job in jobs %}
   <li data-job-id="{{ job.id }}">
-    <span class="job-title">{{ job.title }}</span>
+    <div class="job-heading">
+      <span class="job-title">{{ job.title }}</span>
+      {% if job.state == 'ready' %}<span class="job-badge ready">{{ t('Prêt') }}</span>{% endif %}
+    </div>
+    {% if job.state != 'ready' %}
     <dl class="job-steps">
       {% for step in job.steps %}
         <div>
@@ -22,7 +26,12 @@
     {% elif job.error or job.warning %}
       <p class="{% if job.error %}job-error{% else %}hint{% endif %}">{{ job.error or job.warning }}</p>
     {% endif %}
-    {% if job.state == 'ready' %}<a href="{{ url_for('library', _anchor='song-' + job.id) }}">{{ t('Voir dans la bibliothèque') }}</a>{% endif %}
+    {% else %}
+      <div class="job-links">
+        <a class="quiet" href="{{ url_for('practice', job_id=job.id) }}">{{ t('Jouer') }}</a>
+        <a class="quiet" href="{{ url_for('library', _anchor='song-' + job.id) }}">{{ t('Voir dans la bibliothèque') }}</a>
+      </div>
+    {% endif %}
   </li>
 {% else %}
   <li class="hint">{{ t('Tes conversions apparaîtront ici.') }}</li>

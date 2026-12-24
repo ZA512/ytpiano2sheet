@@ -2,10 +2,48 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PracticeTransport, bluetoothKeys, midiKey } from "./static/practice-engine.mjs";
 import { PianoView } from "./static/practice-piano.mjs";
+import { PracticeClock, nudgeTime } from "./static/practice-clock.mjs";
 
 function note(start, pitch, hand = "right", end = start + 0.3) {
   return { start, end, pitch, hand, velocity: 80 };
 }
+
+test("wheel nudges are independent of song length", () => {
+  assert.equal(nudgeTime(2, 1), 2.1);
+  assert.equal(nudgeTime(212, 1), 212.1);
+  assert.equal(nudgeTime(212, -1, true), 211.99);
+});
+
+test("the clock follows tempo and time-signature changes and allows manual BPM", () => {
+  const timing = {
+    writtenTempo: true, writtenMeter: true,
+    tempos: [{ time: 0, beat: 0, microseconds: 500000 }, { time: 1, beat: 2, microseconds: 1000000 }],
+    meters: [{ time: 0, beat: 0, numerator: 4, denominator: 4 },
+      { time: 3, beat: 4, numerator: 3, denominator: 8 }],
+  };
+  const clock = new PracticeClock(timing);
+  assert.equal(clock.at(.75).bpm, 120);
+  assert.equal(clock.at(1.25).bpm, 60);
+  assert.equal(clock.at(3).signature, "3/8");
+  assert.equal(clock.at(3).measure, 2);
+  assert.equal(clock.at(3.5).accent, false);
+  assert.equal(clock.at(4.5).measure, 3);
+  assert.deepEqual(clock.grid(.7, 3.6), [
+    { time: 1, accent: false }, { time: 2, accent: false }, { time: 3, accent: true },
+    { time: 3.5, accent: false },
+  ]);
+  assert.equal(new PracticeClock(timing, 90).at(5).bpm, 90);
+  assert.equal(new PracticeClock(null).at(0), null);
+});
+
+test("a muted hand neither sounds nor holds up chord practice", () => {
+  const song = new PracticeTransport([note(1, 60), note(1, 48, "left")]);
+  song.mode = "both";
+  song.muted.add("left");
+  song.play();
+  assert.deepEqual(song.advance(1.1).notes, []);
+  assert.deepEqual(song.expected, [60]);
+});
 
 test("the piano bitmap cannot enlarge the page while the stylesheet is unavailable", t => {
   let positioned = false;
