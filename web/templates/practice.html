@@ -30,11 +30,13 @@
     <details class="studio-menu midi-menu">
       <summary class="secondary"><span class="midi-indicator" data-midi-indicator aria-hidden="true"></span>{{ t('Clavier MIDI') }}</summary>
       <div class="studio-menu-body">
-        <button class="secondary" type="button" data-connect>{{ t('Connecter un clavier MIDI') }}</button>
-        <button class="secondary" type="button" data-bluetooth hidden>{{ t('Bluetooth MIDI') }}</button>
+        <button class="secondary" type="button" data-connect>{{ t('Entrées MIDI du système') }}</button>
         <label class="sr-only" for="practice-port">{{ t('Entrée MIDI') }}</label>
         <select id="practice-port" data-midi-port hidden></select>
         <p class="hint" data-input-status role="status">{{ t('Tu peux aussi jouer sur le piano à l’écran.') }}</p>
+        <p class="hint" data-midi-test hidden></p>
+        <button class="secondary" type="button" data-bluetooth
+                title="{{ t('À utiliser si le clavier ne figure pas dans les entrées MIDI du système.') }}" hidden>{{ t('Bluetooth direct') }}</button>
       </div>
     </details>
     <p class="hint studio-warning" data-click-status role="status" hidden></p>
@@ -113,5 +115,5 @@
     </div>
   </div>
 </section>
-<script type="module" src="{{ url_for('static', filename='practice.mjs', v=5) }}"></script>
+<script type="module" src="{{ url_for('static', filename='practice.mjs', v=6) }}"></script>
 {% endblock %}

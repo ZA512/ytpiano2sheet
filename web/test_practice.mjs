@@ -3,10 +3,144 @@ import test from "node:test";
 import { PracticeTransport, bluetoothKeys, midiKey } from "./static/practice-engine.mjs";
 import { PianoView } from "./static/practice-piano.mjs";
 import { PracticeClock, nudgeTime } from "./static/practice-clock.mjs";
+import { BluetoothMidiInput, selectMidiInput, SystemMidiInput } from "./static/practice-midi.mjs";
+import { setTimeout as delay } from "node:timers/promises";
 
 function note(start, pitch, hand = "right", end = start + 0.3) {
   return { start, end, pitch, hand, velocity: 80 };
 }
+
+function midiPort(id, name) {
+  return Object.assign(new EventTarget(), {
+    id, name, manufacturer: "", state: "connected", connection: "closed",
+    async open() { this.connection = "open"; },
+    async close() { this.connection = "closed"; },
+  });
+}
+
+test("system MIDI suggests a single keyboard and leaves ambiguous ports for the user", () => {
+  const through = midiPort("through", "Midi Through:Midi Through Port-0 14:0");
+  const keyboard = midiPort("keyboard", "GZUT-MIDI:GZUT-MIDI Bluetooth 128:0");
+  const second = midiPort("other", "Other keyboard");
+  assert.equal(selectMidiInput([through, keyboard]), keyboard);
+  assert.equal(selectMidiInput([through, keyboard, second]), null);
+  assert.equal(selectMidiInput([through, second], keyboard), null);
+  assert.equal(selectMidiInput([midiPort(keyboard.id, "Another device")], keyboard), null);
+  const reconnected = midiPort("new-id", "GZUT-MIDI:GZUT-MIDI Bluetooth 130:0");
+  assert.equal(selectMidiInput([through, reconnected], keyboard), reconnected);
+  assert.equal(selectMidiInput([reconnected, midiPort("duplicate", keyboard.name)], keyboard), null);
+});
+
+test("system MIDI holds the selected input across unrelated events and reconnects", async () => {
+  const access = new EventTarget();
+  const keyboard = midiPort("keyboard", "Practice keys 128:0");
+  const through = midiPort("through", "Midi Through");
+  access.inputs = new Map([[through.id, through], [keyboard.id, keyboard]]);
+  let releases = 0;
+  let messages = 0;
+  const system = new SystemMidiInput({
+    preferred: keyboard, receive: () => messages++, release: () => releases++, update() {},
+  });
+  system.use(access);
+  await Promise.resolve();
+  keyboard.dispatchEvent(new Event("midimessage"));
+  access.dispatchEvent(new Event("statechange"));
+  keyboard.dispatchEvent(new Event("midimessage"));
+  assert.equal(releases, 0);
+  assert.equal(messages, 2);
+
+  keyboard.state = "disconnected";
+  access.inputs.delete(keyboard.id);
+  access.dispatchEvent(new Event("statechange"));
+  assert.equal(system.port, null);
+  assert.equal(releases, 1);
+  assert.equal(through.connection, "closed");
+  const reconnected = midiPort("new-id", "Practice keys 131:0");
+  access.inputs.set(reconnected.id, reconnected);
+  access.dispatchEvent(new Event("statechange"));
+  await Promise.resolve();
+  reconnected.dispatchEvent(new Event("midimessage"));
+  assert.equal(messages, 3);
+  assert.equal(system.port, reconnected);
+  assert.equal(system.preferred.id, keyboard.id);
+});
+
+test("system MIDI retries a temporarily unavailable input", { timeout: 1500 }, async () => {
+  const access = new EventTarget();
+  const keyboard = midiPort("id", "Practice keys");
+  access.inputs = new Map([[keyboard.id, keyboard]]);
+  let attempts = 0;
+  keyboard.open = async () => {
+    if (++attempts === 1) throw new Error("Temporarily unavailable");
+    keyboard.connection = "open";
+  };
+  let resolveReady;
+  const ready = new Promise(resolve => { resolveReady = resolve; });
+  const system = new SystemMidiInput({
+    preferred: keyboard, receive() {}, release() {}, delays: [5],
+    update(state) { if (state.ready) resolveReady(); },
+  });
+  system.use(access);
+  await ready;
+  assert.equal(attempts, 2);
+});
+
+test("direct Bluetooth resubscribes after a drop and an explicit stop cancels retries", { timeout: 1500 }, async () => {
+  const device = new EventTarget();
+  const characteristics = [];
+  let attempts = 0;
+  let failures = 0;
+  device.gatt = {
+    connected: false,
+    disconnect() {
+      if (!this.connected) return;
+      this.connected = false;
+      device.dispatchEvent(new Event("gattserverdisconnected"));
+    },
+    async connect() {
+      attempts++;
+      if (failures-- > 0) throw new Error("Temporarily unavailable");
+      this.connected = true;
+      return this;
+    },
+    async getPrimaryService() {
+      return { getCharacteristic: async () => {
+        const characteristic = Object.assign(new EventTarget(), { async startNotifications() {} });
+        characteristics.push(characteristic);
+        return characteristic;
+      } };
+    },
+  };
+  let messages = 0;
+  let releases = 0;
+  let ready = 0;
+  let resolveReconnect;
+  const reconnected = new Promise(resolve => { resolveReconnect = resolve; });
+  const bluetooth = new BluetoothMidiInput({
+    delays: [5, 5],
+    receive: () => messages++,
+    release: () => releases++,
+    update(state) {
+      if (state === "ready" && ++ready === 2) resolveReconnect();
+    },
+  });
+  await bluetooth.start(device);
+  characteristics[0].dispatchEvent(new Event("characteristicvaluechanged"));
+  failures = 1;
+  device.gatt.disconnect();
+  await reconnected;
+  characteristics[0].dispatchEvent(new Event("characteristicvaluechanged"));
+  characteristics[1].dispatchEvent(new Event("characteristicvaluechanged"));
+  assert.equal(attempts, 3);
+  assert.equal(messages, 2);
+  assert.equal(releases, 1);
+
+  device.gatt.disconnect();
+  bluetooth.stop();
+  await delay(20);
+  assert.equal(attempts, 3);
+  assert.equal(releases, 2);
+});
 
 test("wheel nudges are independent of song length", () => {
   assert.equal(nudgeTime(2, 1), 2.1);

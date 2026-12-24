@@ -1,4 +1,5 @@
 import { PracticeTransport, bluetoothKeys, midiKey } from "./practice-engine.mjs?v=3";
+import { BluetoothMidiInput, SystemMidiInput } from "./practice-midi.mjs";
 import { PianoView, noteName } from "./practice-piano.mjs?v=4";
 import { PracticeClock, nudgeTime } from "./practice-clock.mjs?v=3";
 
@@ -8,8 +9,6 @@ const messages = JSON.parse(document.body.dataset.messages || "{}");
 const t = message => Object.hasOwn(messages, message) ? messages[message] : message;
 const status = select("practice-status");
 const inputStatus = select("input-status");
-const MIDI_SERVICE = "03b80e5a-ede8-4b33-a751-6ce34ec4c700";
-const MIDI_CHARACTERISTIC = "7772e5db-3868-4112-a1a9-f2669d106bf3";
 const COMPUTER_KEYS = "awsedftgyhujkolp";
 const catalogSearch = select("catalog-search");
 const catalogToggle = select("catalog-toggle");
@@ -150,6 +149,163 @@ function timestamp(time, precise = false) {
   return precise ? `${clock}.${String(fraction).padStart(2, "0")}` : clock;
 }
 
+function connectKeyboard(audio, noteInput, releaseInput) {
+  const picker = select("midi-port");
+  const indicator = select("midi-indicator");
+  const test = select("midi-test");
+  const connect = select("connect");
+  const bleButton = select("bluetooth");
+  const key = "piano-studio:system-midi";
+  let preferred;
+  try { preferred = JSON.parse(localStorage.getItem(key)); } catch {}
+  let bleStatus;
+  let choices;
+  let accessRequest;
+  let readyPort;
+
+  function remember(port) {
+    try { localStorage.setItem(key, JSON.stringify(port)); } catch {}
+  }
+
+  function receive(source, note) {
+    if (!note) return;
+    if (note.velocity) {
+      test.textContent = t("Dernière note : {note}").replace("{note}", noteName(note.pitch));
+      test.hidden = false;
+    }
+    noteInput(source, note);
+  }
+
+  function clear(source) {
+    test.hidden = true;
+    releaseInput(`${source}:`);
+  }
+
+  const system = new SystemMidiInput({
+    preferred,
+    receive: event => {
+      const note = midiKey(event.data);
+      if (note?.velocity && system.preferred !== preferred) {
+        preferred = system.preferred;
+        remember(preferred);
+      }
+      receive("midi", note);
+    },
+    release: () => clear("midi"),
+    update({ inputs, port, preferred, enabled, ready, failed }) {
+      readyPort = ready ? port : null;
+      if (!enabled) return;
+      const next = JSON.stringify(inputs.map(input => [input.id, input.name]));
+      if (next !== choices) {
+        choices = next;
+        const placeholder = new Option(t("Choisir l’entrée MIDI"), "");
+        placeholder.disabled = true;
+        picker.replaceChildren(placeholder, ...inputs.map(input => new Option(input.name || input.id, input.id)));
+      }
+      const selected = port?.id ?? "";
+      if (picker.value !== selected) picker.value = selected;
+      picker.hidden = !inputs.length;
+      indicator.toggleAttribute("data-connected", ready);
+      const name = port?.name || port?.id || preferred?.name || preferred?.id;
+      if (ready) inputStatus.textContent = t("Entrée MIDI active : {name}").replace("{name}", name);
+      else if (failed) inputStatus.textContent = t("Impossible d’ouvrir l’entrée MIDI : {name}").replace("{name}", name);
+      else if (port) inputStatus.textContent = t("Ouverture de l’entrée MIDI…");
+      else if (preferred) inputStatus.textContent = t("Entrée MIDI en attente : {name}").replace("{name}", name);
+      else if (inputs.length) inputStatus.textContent = t("Choisis l’entrée de ton clavier et joue une note pour la tester.");
+      else inputStatus.textContent = t("Aucune entrée MIDI détectée.");
+    },
+  });
+  const ble = new BluetoothMidiInput({
+    receive: event => {
+      const value = event.target.value;
+      for (const note of bluetoothKeys(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))) {
+        receive("bluetooth", note);
+      }
+    },
+    release: () => clear("bluetooth"),
+    update(state, device) {
+      bleStatus = state;
+      picker.hidden = true;
+      indicator.toggleAttribute("data-connected", state === "ready");
+      const labels = {
+        connecting: "Connexion Bluetooth…",
+        retrying: "Reconnexion Bluetooth en cours…",
+        failed: "Impossible de reconnecter le clavier Bluetooth MIDI.",
+        ready: "Bluetooth direct : {name}",
+      };
+      inputStatus.textContent = t(labels[state]).replace("{name}", device.name || "MIDI");
+      bleButton.textContent = t(state === "failed" ? "Réessayer Bluetooth" : "Déconnecter Bluetooth");
+    },
+  });
+
+  async function accessSystem() {
+    if (system.access) return;
+    accessRequest ??= navigator.requestMIDIAccess();
+    try { system.use(await accessRequest); }
+    finally { accessRequest = null; }
+  }
+
+  connect.addEventListener("click", async () => {
+    audio.enable();
+    if (!navigator.requestMIDIAccess) {
+      inputStatus.textContent = t("Le clavier MIDI demande un navigateur compatible et une adresse HTTPS.");
+      return;
+    }
+    connect.disabled = true;
+    try {
+      await accessSystem();
+      ble.stop();
+      bleButton.textContent = t("Bluetooth direct");
+      system.enable(true);
+      system.refresh(true);
+    } catch {
+      inputStatus.textContent = t("Impossible d’accéder aux entrées MIDI.");
+    } finally {
+      connect.disabled = false;
+    }
+  });
+
+  picker.addEventListener("change", () => {
+    const port = system.choose(picker.value);
+    if (port) {
+      preferred = port;
+      remember(port);
+    }
+  });
+
+  if (preferred?.id && navigator.requestMIDIAccess) void accessSystem().catch(() => {});
+
+  if (!navigator.bluetooth) return;
+  bleButton.hidden = false;
+  bleButton.addEventListener("click", async () => {
+    audio.enable();
+    if (ble.device) {
+      if (bleStatus === "failed") {
+        void ble.connect(0);
+        return;
+      }
+      ble.stop();
+      indicator.removeAttribute("data-connected");
+      bleButton.textContent = t("Bluetooth direct");
+      inputStatus.textContent = t("Clavier Bluetooth déconnecté.");
+      if (system.access) system.enable(true);
+      return;
+    }
+    bleButton.disabled = true;
+    try {
+      const device = await ble.select(navigator.bluetooth);
+      system.enable(false);
+      void ble.start(device);
+    } catch (error) {
+      if (error.name !== "NotFoundError" && !readyPort) {
+        inputStatus.textContent = t("Impossible de connecter le clavier Bluetooth MIDI.");
+      }
+    } finally {
+      bleButton.disabled = false;
+    }
+  });
+}
+
 function setup(notes, timing) {
   const transport = new PracticeTransport(notes);
   const piano = new PianoView(select("piano"), notes);
@@ -173,15 +329,8 @@ function setup(notes, timing) {
   let clock = new PracticeClock(timing);
   let clicking = false;
   let lastPulse;
-  const midiPort = select("midi-port");
-  const midiIndicator = select("midi-indicator");
-  const bleButton = select("bluetooth");
   let loopStart;
   let loopEnd;
-  let midiAccess;
-  let port;
-  let bleDevice;
-  let blePort;
 
   function updateClock() {
     clock = new PracticeClock(timing, Number(bpm.value));
@@ -247,98 +396,7 @@ function setup(notes, timing) {
     }
   }
 
-  function receiveMidi(event) {
-    const note = midiKey(event.data);
-    if (note) noteInput("midi", note);
-  }
-
-  function selectPort() {
-    if (port) port.removeEventListener("midimessage", receiveMidi);
-    releaseInput("midi:");
-    port = midiAccess.inputs.get(midiPort.value);
-    if (port && !blePort) port.addEventListener("midimessage", receiveMidi);
-    midiIndicator.toggleAttribute("data-connected", Boolean(port || blePort));
-  }
-
-  function updateMidiPorts() {
-    const selected = midiPort.value;
-    const connected = [...midiAccess.inputs.values()].filter(input => input.state === "connected");
-    midiPort.replaceChildren(...connected.map(input => new Option(input.name || input.id, input.id)));
-    if (connected.some(input => input.id === selected)) midiPort.value = selected;
-    midiPort.hidden = !connected.length || Boolean(blePort);
-    selectPort();
-    if (!blePort) inputStatus.textContent = connected.length ? t("Clavier MIDI connecté.") : t("Aucune entrée MIDI détectée.");
-  }
-
-  select("connect").addEventListener("click", async () => {
-    audio.enable();
-    if (!navigator.requestMIDIAccess) {
-      inputStatus.textContent = t("Le clavier MIDI demande un navigateur compatible et une adresse HTTPS.");
-      return;
-    }
-    try {
-      if (!midiAccess) {
-        midiAccess = await navigator.requestMIDIAccess();
-        midiAccess.addEventListener("statechange", updateMidiPorts);
-      }
-      bleDevice?.gatt.disconnect();
-      updateMidiPorts();
-    } catch {
-      inputStatus.textContent = t("Impossible d’accéder aux entrées MIDI.");
-    }
-  });
-  midiPort.addEventListener("change", selectPort);
-
-  function receiveBluetooth(event) {
-    const data = event.target.value;
-    for (const note of bluetoothKeys(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))) {
-      noteInput("bluetooth", note);
-    }
-  }
-
-  function bluetoothDisconnected(event) {
-    if (event.target !== bleDevice) return;
-    blePort?.removeEventListener("characteristicvaluechanged", receiveBluetooth);
-    blePort = null;
-    bleDevice = null;
-    bleButton.textContent = t("Bluetooth MIDI");
-    releaseInput("bluetooth:");
-    if (midiAccess) updateMidiPorts();
-    else midiIndicator.removeAttribute("data-connected");
-    inputStatus.textContent = t("Clavier Bluetooth déconnecté.");
-  }
-
-  if (navigator.bluetooth) {
-    bleButton.hidden = false;
-    bleButton.addEventListener("click", async () => {
-      audio.enable();
-      if (bleDevice?.gatt.connected) {
-        bleDevice.gatt.disconnect();
-        return;
-      }
-      bleButton.disabled = true;
-      try {
-        bleDevice = await navigator.bluetooth.requestDevice({ filters: [{ services: [MIDI_SERVICE] }] });
-        bleDevice.addEventListener("gattserverdisconnected", bluetoothDisconnected, { once: true });
-        const server = await bleDevice.gatt.connect();
-        const service = await server.getPrimaryService(MIDI_SERVICE);
-        blePort = await service.getCharacteristic(MIDI_CHARACTERISTIC);
-        await blePort.startNotifications();
-        blePort.addEventListener("characteristicvaluechanged", receiveBluetooth);
-        port?.removeEventListener("midimessage", receiveMidi);
-        releaseInput("midi:");
-        midiPort.hidden = true;
-        midiIndicator.setAttribute("data-connected", "");
-        bleButton.textContent = t("Déconnecter Bluetooth");
-        inputStatus.textContent = bleDevice.name || t("Clavier Bluetooth connecté.");
-      } catch {
-        if (bleDevice?.gatt.connected) bleDevice.gatt.disconnect();
-        inputStatus.textContent = t("Impossible de connecter le clavier Bluetooth MIDI.");
-      } finally {
-        bleButton.disabled = false;
-      }
-    });
-  }
+  connectKeyboard(audio, noteInput, releaseInput);
 
   play.addEventListener("click", () => {
     audio.enable();
