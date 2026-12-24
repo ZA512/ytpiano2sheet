@@ -434,14 +434,6 @@ function setup(notes, timing) {
       const time = drag.time + piano.timeOffset(drag.y - event.clientY);
       moveMarker(marker, Math.max(position, Math.min(position + piano.ahead, time)));
     });
-    marker.addEventListener("wheel", event => {
-      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
-      event.preventDefault();
-      event.stopPropagation();
-      transport.playing = false;
-      audio.stopSong();
-      moveMarker(marker, nudgeTime(value(), Math.sign(event.deltaY), event.shiftKey));
-    }, { passive: false });
     marker.addEventListener("keydown", event => {
       if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
       event.preventDefault();
