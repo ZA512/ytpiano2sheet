@@ -7,6 +7,8 @@
 {% block content %}
 <section class="practice" data-practice data-notes="{{ url_for('practice_notes', job_id=song.id) }}"
          data-opened="{{ url_for('opened', job_id=song.id) }}"
+         data-loop-save="{{ url_for('save_practice_loop', job_id=song.id) }}"
+         data-account="{{ username }}"
          data-click-sound="{{ url_for('static', filename='metronome.wav') }}">
   <header class="practice-heading">
     <div class="practice-title">
@@ -71,6 +73,7 @@
           <button class="secondary" type="button" data-loop-end disabled>{{ t('Fin B') }}</button>
           <button class="secondary" type="button" data-loop aria-pressed="false" disabled>{{ t('Boucle A–B') }}</button>
           <output data-loop-range aria-live="polite">A — · B —</output>
+          <span class="hint" data-loop-save-status role="status" hidden></span>
         </div>
       </div>
       <div class="practice-board">
@@ -115,5 +118,5 @@
     </div>
   </div>
 </section>
-<script type="module" src="{{ url_for('static', filename='practice.mjs', v=6) }}"></script>
+<script type="module" src="{{ url_for('static', filename='practice.mjs', v=7) }}"></script>
 {% endblock %}

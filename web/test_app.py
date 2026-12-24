@@ -395,6 +395,41 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(bob.get(data).get_json()['notes'][0]['hand'], 'left')
         self.assertEqual(alice.get('/songs/absent/notes').status_code, 404)
 
+    def test_practice_loop_is_remembered_per_account_and_song(self):
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        with database(self.root) as db:
+            db.executemany("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES (?, 'alice', 'import', ?, 'Étude', '61', 0, 'ready')
+            """, [('one', 'source-one'), ('two', 'source-two')])
+        for song_id in ('one', 'two'):
+            mido.MidiFile().save(self.root / 'midi' / f'{song_id}.mid')
+
+        def save(client, song_id, state):
+            with client.session_transaction() as session:
+                token = session['csrf']
+            return client.post(f'/songs/{song_id}/practice/loop', json=state, headers={'X-CSRF-Token': token})
+
+        first = {'start': 0, 'end': None, 'enabled': False}
+        self.assertEqual(alice.post('/songs/one/practice/loop', json=first).status_code, 400)
+        self.assertEqual(save(alice, 'one', first).status_code, 204)
+        self.assertEqual(alice.get('/songs/one/notes').get_json()['loop'], first)
+
+        loop = {'start': 3.25, 'end': 8.44, 'enabled': True}
+        self.assertEqual(save(alice, 'one', loop).status_code, 204)
+        self.assertEqual(self.sign_in('alice').get('/songs/one/notes').get_json()['loop'], loop)
+        self.assertIsNone(alice.get('/songs/two/notes').get_json()['loop'])
+        self.assertIsNone(bob.get('/songs/one/notes').get_json()['loop'])
+
+        self.assertEqual(save(bob, 'one', {'start': 0, 'end': 1, 'enabled': True}).status_code, 204)
+        disabled = {**loop, 'enabled': False}
+        self.assertEqual(save(alice, 'one', disabled).status_code, 204)
+        self.assertEqual(save(alice, 'one', {**loop, 'end': 1}).status_code, 400)
+        self.assertEqual(save(alice, 'one', {**loop, 'start': 10**400}).status_code, 400)
+        self.assertEqual(alice.get('/songs/one/notes').get_json()['loop'], disabled)
+        self.assertEqual(bob.get('/songs/one/notes').get_json()['loop']['end'], 1)
+
     def test_title_levels_and_personal_overrides(self):
         self.assertEqual(title_level('Étude (Easy Piano Tutorial)'), 'easy')
         self.assertEqual(title_level('Piano Tutorial Medium'), 'intermediate')

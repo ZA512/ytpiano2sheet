@@ -7,6 +7,7 @@ const root = document.querySelector("[data-practice]");
 const select = name => root.querySelector(`[data-${name}]`);
 const messages = JSON.parse(document.body.dataset.messages || "{}");
 const t = message => Object.hasOwn(messages, message) ? messages[message] : message;
+const csrf = document.querySelector('meta[name="csrf-token"]').content;
 const status = select("practice-status");
 const inputStatus = select("input-status");
 const COMPUTER_KEYS = "awsedftgyhujkolp";
@@ -306,7 +307,7 @@ function connectKeyboard(audio, noteInput, releaseInput) {
   });
 }
 
-function setup(notes, timing) {
+function setup(notes, timing, savedLoop) {
   const transport = new PracticeTransport(notes);
   const piano = new PianoView(select("piano"), notes);
   const audio = new PianoAudio();
@@ -319,6 +320,7 @@ function setup(notes, timing) {
   const loopButton = select("loop");
   const loopRange = select("loop-range");
   const loopBand = select("loop-band");
+  const loopSaveStatus = select("loop-save-status");
   const markers = [...root.querySelectorAll("[data-marker]")];
   const bpm = select("bpm");
   const click = select("click");
@@ -331,6 +333,15 @@ function setup(notes, timing) {
   let lastPulse;
   let loopStart;
   let loopEnd;
+  const loopSaveKey = `piano-studio:pending-loop:${JSON.stringify([root.dataset.account, root.dataset.loopSave])}`;
+  let pendingLoop;
+  let savingLoop = false;
+  try {
+    pendingLoop = sessionStorage.getItem(loopSaveKey);
+    if (pendingLoop) savedLoop = JSON.parse(pendingLoop);
+  } catch {
+    pendingLoop = null;
+  }
 
   function updateClock() {
     clock = new PracticeClock(timing, Number(bpm.value));
@@ -452,10 +463,54 @@ function setup(notes, timing) {
     setLoop(valid && enable);
   }
 
+  async function syncLoop() {
+    if (savingLoop || !pendingLoop) return;
+    savingLoop = true;
+    const snapshot = pendingLoop;
+    try {
+      const response = await fetch(root.dataset.loopSave, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: snapshot,
+        keepalive: true,
+      });
+      if (!response.ok || response.redirected) throw new Error();
+      if (pendingLoop === snapshot) {
+        pendingLoop = null;
+        try { sessionStorage.removeItem(loopSaveKey); } catch {}
+      }
+      loopSaveStatus.hidden = true;
+    } catch {
+      loopSaveStatus.textContent = t("Sauvegarde de la boucle en attente.");
+      loopSaveStatus.hidden = false;
+    } finally {
+      savingLoop = false;
+      if (pendingLoop && pendingLoop !== snapshot) void syncLoop();
+    }
+  }
+
+  function saveLoop() {
+    pendingLoop = JSON.stringify({ start: loopStart, end: loopEnd ?? null, enabled: Boolean(transport.loop) });
+    try { sessionStorage.setItem(loopSaveKey, pendingLoop); } catch {}
+    void syncLoop();
+  }
+
+  if (Number.isFinite(savedLoop?.start) && savedLoop.start >= 0 && savedLoop.start < transport.duration) {
+    loopStart = savedLoop.start;
+    if (Number.isFinite(savedLoop.end) && savedLoop.end > loopStart) {
+      loopEnd = Math.min(savedLoop.end, transport.duration);
+    }
+    updateLoopRange(savedLoop.enabled);
+    seek(loopStart);
+  }
+  window.addEventListener("online", syncLoop);
+  void syncLoop();
+
   select("loop-start").addEventListener("click", () => {
     loopStart = Math.min(transport.position, Math.max(0, transport.duration - .01));
     if (loopEnd <= loopStart) loopEnd = undefined;
     updateLoopRange(true);
+    saveLoop();
   });
   select("loop-end").addEventListener("click", () => {
     if (loopStart === undefined) loopStart = 0;
@@ -463,9 +518,14 @@ function setup(notes, timing) {
     updateLoopRange(true);
     if (loopEnd <= loopStart) {
       loopRange.textContent = t("Place B après A.");
+      return;
     }
+    saveLoop();
   });
-  loopButton.addEventListener("click", () => setLoop(!transport.loop));
+  loopButton.addEventListener("click", () => {
+    setLoop(!transport.loop);
+    saveLoop();
+  });
 
   function moveMarker(marker, value) {
     const time = Math.round(value * 100) / 100;
@@ -483,21 +543,29 @@ function setup(notes, timing) {
       if (event.button !== 0) return;
       transport.playing = false;
       audio.stopSong();
-      drag = { time: value(), y: event.clientY };
+      drag = { time: value(), y: event.clientY, pointer: event.pointerId };
       marker.setPointerCapture(event.pointerId);
     });
     marker.addEventListener("pointermove", event => {
-      if (!drag || !marker.hasPointerCapture(event.pointerId)) return;
+      if (drag?.pointer !== event.pointerId || !marker.hasPointerCapture(event.pointerId)) return;
       const position = transport.position;
       const time = drag.time + piano.timeOffset(drag.y - event.clientY);
       moveMarker(marker, Math.max(position, Math.min(position + piano.ahead, time)));
     });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      marker.addEventListener(type, event => {
+        if (drag?.pointer !== event.pointerId) return;
+        if (value() !== drag.time) saveLoop();
+        drag = null;
+      });
+    }
     marker.addEventListener("keydown", event => {
       if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
       event.preventDefault();
       transport.playing = false;
       audio.stopSong();
       moveMarker(marker, nudgeTime(value(), ["ArrowUp", "ArrowRight"].includes(event.key) ? 1 : -1, event.shiftKey));
+      saveLoop();
     });
   }
 
@@ -581,10 +649,9 @@ function setup(notes, timing) {
 try {
   const response = await fetch(root.dataset.notes);
   if (!response.ok || response.redirected) throw new Error();
-  const { notes, timing } = await response.json();
+  const { notes, timing, loop } = await response.json();
   if (notes.length) {
-    setup(notes, timing);
-    const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    setup(notes, timing, loop);
     fetch(root.dataset.opened, { method: "POST", headers: { "X-CSRF-Token": csrf } }).catch(() => {});
   } else {
     status.textContent = t("Ce morceau ne contient aucune note jouable.");

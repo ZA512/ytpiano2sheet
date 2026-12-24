@@ -228,6 +228,7 @@ ENGLISH_BROWSER = {
     'Impossible de lire ce MIDI.': 'Could not read this MIDI file.',
     'Ce morceau ne contient aucune note jouable.': 'This song has no playable notes.',
     'Place B après A.': 'Place B after A.',
+    'Sauvegarde de la boucle en attente.': 'Loop save pending.',
     'Joue {notes} pour continuer.': 'Play {notes} to continue.',
     'Choisir l’entrée MIDI': 'Choose a MIDI input',
     'Entrée MIDI active : {name}': 'Active MIDI input: {name}',

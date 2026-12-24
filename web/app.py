@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+from sys import float_info
 import time
 from uuid import uuid4
 
@@ -384,17 +385,40 @@ def create_app(root=None, credentials=None):
     def practice_notes(job_id):
         song = find_song(job_id)
         hands = {track['track']: track['hand'] for track in metadata(song)}
+        username = session['user']
         with database(root) as db:
             hands.update((row['track'], row['hand']) for row in db.execute(
-                'SELECT track, hand FROM hand_choices WHERE job_id=? AND username=?', (job_id, session['user']),
+                'SELECT track, hand FROM hand_choices WHERE job_id=? AND username=?', (job_id, username),
             ))
+            loop = db.execute(
+                'SELECT start, end, enabled FROM practice_loops WHERE job_id=? AND username=?', (job_id, username),
+            ).fetchone()
         try:
             roll = piano_roll(mido.MidiFile(midi_file(root, song)), hands)
         except (OSError, ValueError, EOFError, ZeroDivisionError):
             abort(400, 'Impossible de lire ce MIDI.')
         if roll['timing'] and song['kind'] in ('youtube', 'upload'):
             roll['timing']['writtenTempo'] = False
+        roll['loop'] = {**dict(loop), 'enabled': bool(loop['enabled'])} if loop else None
         return jsonify(roll)
+
+    @app.post('/songs/<job_id>/practice/loop')
+    def save_practice_loop(job_id):
+        find_song(job_id)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            abort(400)
+        start, end, enabled = (data.get(key) for key in ('start', 'end', 'enabled'))
+        if (type(start) not in (int, float) or not 0 <= start <= float_info.max or type(enabled) is not bool
+                or (end is None and enabled)
+                or (end is not None and (type(end) not in (int, float) or not start < end <= float_info.max))):
+            abort(400)
+        with database(root) as db:
+            db.execute("""
+                INSERT INTO practice_loops(job_id, username, start, end, enabled) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(job_id, username) DO UPDATE SET start=excluded.start, end=excluded.end, enabled=excluded.enabled
+            """, (job_id, session['user'], float(start), float(end) if end is not None else None, enabled))
+        return '', 204
 
     def midi_response(db, song, username, *, attachment):
         path = midi_file(root, song)

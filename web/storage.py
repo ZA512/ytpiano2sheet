@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS song_levels (
     level TEXT NOT NULL CHECK (level IN ('', 'easy', 'intermediate', 'advanced')),
     PRIMARY KEY (job_id, username)
 );
+CREATE TABLE IF NOT EXISTS practice_loops (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    start REAL NOT NULL CHECK (start >= 0),
+    end REAL CHECK (end > start),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1) AND (enabled = 0 OR end IS NOT NULL)),
+    PRIMARY KEY (job_id, username)
+);
 CREATE TABLE IF NOT EXISTS login_attempts (
     address TEXT PRIMARY KEY,
     since INTEGER NOT NULL,
