@@ -47,11 +47,12 @@ test("a muted hand neither sounds nor holds up chord practice", () => {
 
 test("the piano bitmap cannot enlarge the page while the stylesheet is unavailable", t => {
   let positioned = false;
-  const context = { setTransform: t.mock.fn(), fillRect() {}, fillText() {} };
+  const context = { setTransform: t.mock.fn(), fillRect() {}, fillText: t.mock.fn() };
   const canvas = {
     width: 300, height: 180,
     get clientWidth() { return positioned ? 800 : this.width; },
     get clientHeight() { return positioned ? 300 : this.height; },
+    getBoundingClientRect() { return { height: this.clientHeight }; },
     getContext() { return context; },
   };
   globalThis.window = {
@@ -59,7 +60,7 @@ test("the piano bitmap cannot enlarge the page while the stylesheet is unavailab
     getComputedStyle: () => ({ position: positioned ? "absolute" : "static" }),
   };
   t.after(() => { delete globalThis.window; });
-  const piano = new PianoView(canvas, [note(0, 60)]);
+  const piano = new PianoView(canvas, [note(0, 62)]);
 
   for (let frame = 0; frame < 5; frame++) piano.draw(0, new Map(), []);
   assert.deepEqual([canvas.width, canvas.height], [300, 180]);
@@ -70,6 +71,14 @@ test("the piano bitmap cannot enlarge the page while the stylesheet is unavailab
   assert.deepEqual([canvas.width, canvas.height], [1600, 600]);
   assert.deepEqual([canvas.clientWidth, canvas.clientHeight], [800, 300]);
   assert.deepEqual(context.setTransform.mock.calls.at(-1).arguments, [2, 0, 0, 2, 0, 0]);
+  assert(context.fillText.mock.calls.some(call => call.arguments[0] === "D4"));
+  context.fillText.mock.resetCalls();
+  piano.labels = false;
+  piano.draw(0, new Map(), []);
+  assert(!context.fillText.mock.calls.some(call => call.arguments[0] === "D4"));
+  assert.equal(piano.markerY(2, 2), 225);
+  assert.equal(piano.markerY(2.4, 2), 210);
+  assert.equal(piano.timeOffset(30), .4);
 });
 
 test("practice waits for every note in a chord and a fresh press on a repetition", () => {

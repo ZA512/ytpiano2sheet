@@ -12,7 +12,7 @@ export class PianoView {
   constructor(canvas, notes) {
     this.canvas = canvas;
     this.ahead = 3.2;
-    this.labels = false;
+    this.labels = true;
     this.notes = notes;
     this.longest = notes.reduce((duration, note) => Math.max(duration, note.end - note.start), 0);
     const lowest = notes.reduce((pitch, note) => Math.min(pitch, note.pitch), 48);
@@ -47,14 +47,12 @@ export class PianoView {
 
   markerY(time, position) {
     const strike = this.strikeAt(this.canvas.clientHeight);
-    return strike * (1 - (time - position) / this.ahead);
+    const y = strike * (1 - (time - position) / this.ahead);
+    return Math.max(12, Math.min(strike - 15, y));
   }
 
-  timeAt(clientY, position) {
-    const rect = this.canvas.getBoundingClientRect();
-    const strike = this.strikeAt(rect.height);
-    const y = Math.max(0, Math.min(strike, clientY - rect.top));
-    return position + (1 - y / strike) * this.ahead;
+  timeOffset(pixels) {
+    return pixels * this.ahead / this.strikeAt(this.canvas.getBoundingClientRect().height);
   }
 
   draw(position, pressed, expected, muted = new Set(), guides = []) {
@@ -90,6 +88,7 @@ export class PianoView {
 
     const active = new Map();
     const first = lowerBound(this.notes, position - this.longest, note => note.start);
+    ctx.textAlign = "center";
     for (let index = first; index < this.notes.length; index++) {
       const note = this.notes[index];
       if (note.start > position + ahead) break;
@@ -103,13 +102,15 @@ export class PianoView {
       const x = key.x * unit + 1;
       const width = Math.max(1, key.width * unit - 2);
       ctx.fillRect(x, top, width, Math.max(1, bottom - top));
-      if (this.labels && width >= 17 && bottom - top >= 14) {
+      if (this.labels && width >= 8 && bottom - top >= 11) {
+        const label = width >= 18 ? noteName(note.pitch) : PITCH_NAMES[note.pitch % 12];
         ctx.fillStyle = "#102130";
-        ctx.font = "bold 10px monospace";
-        ctx.fillText(noteName(note.pitch), x + 2, bottom - 4, width - 3);
+        ctx.font = `bold ${Math.min(13, Math.floor(bottom - top - 3))}px monospace`;
+        ctx.fillText(label, x + width / 2, bottom - 3, width - 2);
       }
     }
 
+    ctx.textAlign = "start";
     ctx.fillStyle = "#7c91b0";
     ctx.fillRect(0, strike - 2, w, 2);
     const drawKey = key => {

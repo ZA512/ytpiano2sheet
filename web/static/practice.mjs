@@ -1,5 +1,5 @@
 import { PracticeTransport, bluetoothKeys, midiKey } from "./practice-engine.mjs?v=3";
-import { PianoView, noteName } from "./practice-piano.mjs?v=3";
+import { PianoView, noteName } from "./practice-piano.mjs?v=4";
 import { PracticeClock, nudgeTime } from "./practice-clock.mjs?v=3";
 
 const root = document.querySelector("[data-practice]");
@@ -12,12 +12,43 @@ const MIDI_SERVICE = "03b80e5a-ede8-4b33-a751-6ce34ec4c700";
 const MIDI_CHARACTERISTIC = "7772e5db-3868-4112-a1a9-f2669d106bf3";
 const COMPUTER_KEYS = "awsedftgyhujkolp";
 const catalogSearch = select("catalog-search");
+const catalogToggle = select("catalog-toggle");
+const catalogPanel = select("catalog-panel");
+const catalogKey = "piano-studio:catalog-expanded";
+let openCatalog = !window.matchMedia("(max-width: 760px)").matches;
+try {
+  const saved = sessionStorage.getItem(catalogKey);
+  if (saved !== null) openCatalog = saved === "true";
+} catch { /* Use the layout default when browser storage is disabled. */ }
+function setCatalog(open) {
+  catalogPanel.hidden = !open;
+  catalogToggle.setAttribute("aria-expanded", String(open));
+}
+setCatalog(openCatalog);
+catalogToggle.addEventListener("click", () => {
+  setCatalog(catalogPanel.hidden);
+  try { sessionStorage.setItem(catalogKey, String(!catalogPanel.hidden)); }
+  catch { /* The catalog can still be toggled for this page. */ }
+});
 catalogSearch.addEventListener("input", () => {
   const normalize = value => value.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
   const query = normalize(catalogSearch.value.trim());
   for (const song of select("catalog").children) song.hidden = !normalize(song.textContent).includes(query);
 });
-if (window.matchMedia("(max-width: 760px)").matches) select("catalog").closest("details").open = false;
+const menus = [...root.querySelectorAll(".studio-menu")];
+document.addEventListener("click", event => {
+  for (const menu of menus) {
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  const menu = menus.find(item => item.open);
+  if (menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  }
+});
 
 class PianoAudio {
   constructor() {
@@ -143,6 +174,7 @@ function setup(notes, timing) {
   let clicking = false;
   let lastPulse;
   const midiPort = select("midi-port");
+  const midiIndicator = select("midi-indicator");
   const bleButton = select("bluetooth");
   let loopStart;
   let loopEnd;
@@ -225,6 +257,7 @@ function setup(notes, timing) {
     releaseInput("midi:");
     port = midiAccess.inputs.get(midiPort.value);
     if (port && !blePort) port.addEventListener("midimessage", receiveMidi);
+    midiIndicator.toggleAttribute("data-connected", Boolean(port || blePort));
   }
 
   function updateMidiPorts() {
@@ -271,6 +304,7 @@ function setup(notes, timing) {
     bleButton.textContent = t("Bluetooth MIDI");
     releaseInput("bluetooth:");
     if (midiAccess) updateMidiPorts();
+    else midiIndicator.removeAttribute("data-connected");
     inputStatus.textContent = t("Clavier Bluetooth déconnecté.");
   }
 
@@ -294,6 +328,7 @@ function setup(notes, timing) {
         port?.removeEventListener("midimessage", receiveMidi);
         releaseInput("midi:");
         midiPort.hidden = true;
+        midiIndicator.setAttribute("data-connected", "");
         bleButton.textContent = t("Déconnecter Bluetooth");
         inputStatus.textContent = bleDevice.name || t("Clavier Bluetooth connecté.");
       } catch {
@@ -385,19 +420,19 @@ function setup(notes, timing) {
   }
   for (const marker of markers) {
     const value = () => marker.dataset.marker === "A" ? loopStart : loopEnd;
-    let grabOffset = 0;
+    let drag;
     marker.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       transport.playing = false;
       audio.stopSong();
-      const rect = marker.getBoundingClientRect();
-      grabOffset = event.clientY - rect.top - rect.height / 2;
+      drag = { time: value(), y: event.clientY };
       marker.setPointerCapture(event.pointerId);
     });
     marker.addEventListener("pointermove", event => {
-      if (marker.hasPointerCapture(event.pointerId)) {
-        moveMarker(marker, piano.timeAt(event.clientY - grabOffset, transport.position));
-      }
+      if (!drag || !marker.hasPointerCapture(event.pointerId)) return;
+      const position = transport.position;
+      const time = drag.time + piano.timeOffset(drag.y - event.clientY);
+      moveMarker(marker, Math.max(position, Math.min(position + piano.ahead, time)));
     });
     marker.addEventListener("wheel", event => {
       if (!event.deltaY || event.ctrlKey || event.metaKey) return;
@@ -428,7 +463,7 @@ function setup(notes, timing) {
   }
   window.addEventListener("keydown", event => {
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
-        event.target.closest?.("button, input, select, textarea, a")) return;
+        event.target.closest?.("button, input, select, textarea, a, summary")) return;
     const index = event.key.length === 1 ? COMPUTER_KEYS.indexOf(event.key.toLowerCase()) : -1;
     if (index < 0) return;
     audio.enable();
@@ -480,6 +515,7 @@ function setup(notes, timing) {
     output(time, `${timestamp(transport.position, true)} / ${timestamp(transport.duration, true)}`);
     const label = t(transport.playing ? "Pause" : "Lecture");
     if (play.textContent !== label) play.textContent = label;
+    play.toggleAttribute("data-playing", transport.playing);
     const hint = transport.expected.length
       ? t("Joue {notes} pour continuer.").replace("{notes}", transport.expected.map(noteName).join(" + "))
       : "";

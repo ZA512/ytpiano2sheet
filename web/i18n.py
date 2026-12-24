@@ -34,6 +34,8 @@ ENGLISH = {
 
     # Library
     'Morceaux MIDI': 'MIDI songs',
+    'Catalogue': 'Catalog',
+    'Replier ou déplier le catalogue': 'Collapse or expand the catalog',
     'Rechercher un morceau': 'Search songs',
     'Rechercher un morceau…': 'Search songs…',
     'Trier les morceaux': 'Sort songs',
@@ -86,6 +88,11 @@ ENGLISH = {
     'Fin B': 'End B',
     'Boucle A–B': 'A–B loop',
     'Clavier MIDI': 'MIDI keyboard',
+    'Connecter un clavier MIDI': 'Connect a MIDI keyboard',
+    'Réglages du lecteur': 'Player settings',
+    'Pistes': 'Tracks',
+    'MG': 'LH',
+    'MD': 'RH',
     'Entrée MIDI': 'MIDI input',
     'Tu peux aussi jouer sur le piano à l’écran.': 'You can also play the on-screen piano.',
     'Ouvrir ce MIDI dans Midiano': 'Open this MIDI in Midiano',
