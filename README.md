@@ -257,7 +257,7 @@ With a smaller keyboard (`-k 61`) the files are named `<title> (61 keys).*`.
 
 ## Smaller keyboards
 
-With `-k 61` (or any size or range), notes outside your keyboard move up or down by whole octaves until they fit. The note names stay, so the harmony does not change; a note that lands on a key already held merges into it. The log says how many notes moved.
+With `-k 61` (or any size or range), notes outside your keyboard move up or down by whole octaves until they fit. Notes that actually overlap on the same resulting key merge. A release followed by an attack at the same time remains two MIDI events. The log says how many notes moved.
 
 ## Tests
 
@@ -265,7 +265,7 @@ With `-k 61` (or any size or range), notes outside your keyboard move up or down
 uv run test_ytpiano2sheet.py
 ```
 
-Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. It also draws a synthetic falling-bars video with known notes and checks every note, the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
+Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. It also draws synthetic falling-bars videos with known notes and tests normal detection, closely repeated notes, the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
 
 The family app tests cover authentication, browser language selection, a real offline video conversion, the shared library, MIDI downloads, per-user settings and YouTube cache reuse.
 
@@ -279,6 +279,7 @@ uv run --python 3.13 --with-requirements web/requirements.txt --with numpy \
 Tested on two hand-checked videos: "Je te laisserai des mots" (30 fps, gradient bars, moon logo, sparks; 989 of 990 hand-verified notes) and "La Maritza" (60 fps, glowing pill bars, heavy particle clouds; 947 of 947 against an independent reading of the key presses). Then on 39 more YouTube videos from about 30 channels: classic Synthesia (including 480p and 720p uploads), Rousseau, Sheet Music Boss, PHianonize, TutorialsByHugo (sheet music above the bars), keyboard strips over a camera shot, beginner channels with 19 to 37 keys, SeeMusic and Embers visualizers, vertical Shorts. Every one that has bars came out at the right pitch against its own soundtrack, and the six with a public-domain score (Für Elise, Gymnopédie No. 1, Bach's Prelude in C, Chopin's Nocturne Op. 9 No. 2) agree with it on 86 to 99% of the notes, at the right octave; the rest is the player's own version.
 
 - It needs bars. Videos of a filmed piano, or with sheet music only, cannot be read.
+- A second visual check compares several rows before they are combined into a single video frame. It can recover a narrow, dark gap between repeated notes when the rows agree on it. It keeps the original timing grid in seconds and requires visible evidence of a separate attack.
 - Bars drawn as hollow outlines with a strong glow (as in Patrik Pietschmann's videos) come out with neighbouring-key errors on held bass notes. Animated backgrounds (moving clouds, video behind the bars) cost notes too.
 - Pedal and dynamics are not in the bars, so the MIDI has fixed velocity and no pedal.
 - A very short note played on a key right next to a longer held one, entirely inside it, is taken for that bar's glow and dropped (think trills on a held note).

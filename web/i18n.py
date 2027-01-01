@@ -182,6 +182,7 @@ ENGLISH = {
     'Détection des barres': 'Detecting bars',
     'Association des barres aux touches': 'Matching bars to keys',
     'Assemblage des notes': 'Assembling notes',
+    'Vérification des attaques': 'Checking note attacks',
     'Regroupement par couleur': 'Grouping notes by color',
     'Écriture du MIDI': 'Writing MIDI',
     '{size} Mio reçus': '{size} MiB received',

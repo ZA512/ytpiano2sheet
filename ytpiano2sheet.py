@@ -301,13 +301,46 @@ def bar_speed(cap, fps, ys, bg, seconds=20, *, progress=None):
     return v
 
 
-def read_roll(cap, ys, bg, v, top, *, color=False, progress=None):
+class BarEvidence:
+    """Keep row samples at their fractional arrival phases before the frame median."""
+
+    phases = 4
+
+    def prepare(self, arrivals, length, width):
+        fraction = arrivals - np.rint(arrivals)
+        phase = np.clip(((fraction + 0.5) * self.phases).astype(int), 0, self.phases - 1)
+        self.rows = [np.flatnonzero(phase == i) for i in range(self.phases)]
+        self.stride = max(1, width // 500)
+        self.samples = np.zeros((length, self.phases, len(range(0, width, self.stride))), np.uint8)
+        self.valid = np.zeros((length, self.phases), bool)
+
+    def emit(self, index, pixels, good, seen):
+        for phase, rows in enumerate(self.rows):
+            usable = rows[good[rows]]
+            if len(usable) >= 3 and len(usable) > seen[rows].sum() / 2:
+                self.samples[index, phase] = np.median(pixels[usable, ::self.stride], axis=0)
+                self.valid[index, phase] = True
+
+    def lane(self, start, end, center, width):
+        # A printed letter can dim the center while the edges of its bar stay bright.
+        left = max(0, int(np.ceil((center - 0.33 * width) / self.stride)))
+        right = min(self.samples.shape[2], int((center + 0.33 * width) / self.stride) + 1)
+        if right - left < 2:
+            return None
+        pixels = self.samples[start:end, :, left:right]
+        return pixels.max(axis=2).ravel(), self.valid[start:end].ravel()
+
+
+def read_roll(cap, ys, bg, v, top, *, color=False, evidence=None, progress=None):
     """Piano roll of the bars at the keyboard line: roll[T] is what reaches the keys at frame T + t0. Every row sees each bar at a different frame; shifted back by the travel time, the rows agree on bars and disagree on everything else (particles, sparks, flares), so their median keeps the bars."""
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-    shift = np.round((top - ys) / v).astype(int)               # frames from passing row y to reaching the keys
+    arrivals = (top - ys) / v
+    shift = np.rint(arrivals).astype(int)                      # frames from passing row y to reaching the keys
     s0, s1 = shift.min(), shift.max(); B = s1 - s0 + 1; n = len(ys)
     buf = np.zeros((B, n, bg.shape[1]), np.uint8); got = np.zeros((B, n), bool); seen = np.zeros((B, n), bool)
     roll = np.zeros((total + B, bg.shape[1]), np.uint8); rows_i = np.arange(n)
+    if evidence is not None:
+        evidence.prepare(arrivals, len(roll), roll.shape[1])
     if color:
         from color_tracks import ColorRoll
         colors = ColorRoll(len(roll), n, roll.shape[1])
@@ -318,6 +351,8 @@ def read_roll(cap, ys, bg, v, top, *, color=False, progress=None):
         k = (T - s0) % B
         # Unknown when most of its rows saw a card: the few left all saw the same moment (say a title before it filled the screen)
         if got[k].sum() > seen[k].sum() / 2: roll[T - s0] = np.median(buf[k][got[k]], 0)
+        if evidence is not None:
+            evidence.emit(T - s0, buf[k], got[k], seen[k])
         got[k] = seen[k] = False
 
     f = 0
@@ -393,7 +428,57 @@ def fit_keys(roll, keys):
     return [(p, mid + a * (x - mid) + b, bl) for p, x, bl in keys]
 
 
-def bars_to_notes(roll, keys, fps, th=None, *, progress=None):
+def split_repeated_bars(notes, keys, fps, th, widths, junk, evidence, offset):
+    """Split a held candidate only when several source rows agree on a brief dark seam."""
+    by_pitch = {pitch: (center, widths[black]) for pitch, center, black in keys}
+    phases = evidence.phases
+    minimum = max(2, round(0.035 * fps))
+    repaired = []
+    for start, end, pitch in notes:
+        center, width = by_pitch[pitch]
+        cuts = []
+        if end - start >= 2 * minimum:
+            lane = evidence.lane(start + offset, end + offset, center, width)
+            if lane is not None:
+                values, valid = lane
+                cuts = repeat_boundaries(values, valid, phases, th, minimum, start)
+        last = start
+        for off, on in cuts:
+            if off - last < minimum or end - on < minimum:
+                continue
+            if any(a <= on and off < b and x0 <= center < x1 for a, b, x0, x1 in junk):
+                continue
+            repaired.append((last, off, pitch))
+            last = on
+        repaired.append((last, end, pitch))
+    return repaired
+
+
+def repeat_boundaries(values, valid, phases, threshold, minimum, start):
+    """Find dark subframe intervals surrounded by the bright body of the same bar."""
+    if not valid.any():
+        return []
+    body = np.percentile(values[valid], 75)
+    if body < threshold:
+        return []
+    bright = valid & (values >= .65 * body)
+    cuts = []
+    dark = min(.38 * body, max(20, .55 * threshold))
+    for left, right in runs(valid & (values < dark)):
+        if right - left < 2 or right - left > 2 * phases:
+            continue
+        before = bright[max(0, left - 2 * phases):left]
+        after = bright[right:right + 2 * phases]
+        if before.sum() < phases or after.sum() < phases or not (before[-2:].any() and after[:2].any()):
+            continue
+        off = start + round(left / phases - .5)
+        on = start + round(right / phases - .5)
+        if off - start >= minimum:
+            cuts.append((off, on))
+    return cuts
+
+
+def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress=None):
     """Notes (start frame, end frame, midi) from the roll. Each row's bright runs go to the key whose centre is nearest; a run too wide for one bar is split over the set of keys whose bars fit it best."""
     centers = np.array([x for _, x, _ in keys]); black = np.array([b for _, _, b in keys])
     ww = np.median(np.diff(centers[~black]))
@@ -469,6 +554,12 @@ def bars_to_notes(roll, keys, fps, th=None, *, progress=None):
         if progress and ((i + 1) % 5 == 0 or i + 1 == len(keys)):
             progress('notes', i + 1, len(keys))
     log(f'threshold {th}, {len(junk)} pop-ups/flashes skipped, bar widths white {width[False]:.0f} black {width[True]:.0f} px, {len(notes)} notes')
+    if evidence is not None and notes:
+        if progress:
+            progress('verify')
+        verified = split_repeated_bars(notes, keys, fps, th, width, junk, evidence, offset)
+        log(f'visual repeat check: {len(verified) - len(notes)} attacks recovered')
+        notes = verified
     return sorted(notes)
 
 
@@ -572,7 +663,7 @@ def fold(notes, lo, hi):
              for s, e, p, *attributes in notes]
     moved.sort(key=lambda n: (n[2], n[0])); out = []
     for n in moved:
-        if out and out[-1][2] == n[2] and n[0] <= out[-1][1]:
+        if out and out[-1][2] == n[2] and n[0] < out[-1][1]:
             out[-1][1] = max(out[-1][1], n[1])
             if len(n) == 4 and out[-1][3] != n[3]:
                 out[-1][3] = None  # a folded collision has no single source color
@@ -792,7 +883,8 @@ def main():
     except AssertionError as err:
         sys.exit(str(err))
     with_colors = a.color_tracks and 'mid' in formats
-    roll, t0, *color_data = read_roll(cap, ys, bg, v, top, color=with_colors, progress=progress)
+    evidence = BarEvidence()
+    roll, t0, *color_data = read_roll(cap, ys, bg, v, top, color=with_colors, evidence=evidence, progress=progress)
     cap.release()
     cut = max(0, int(a.start * fps) - t0); roll, t0 = roll[cut:], t0 + cut
     if a.end: roll = roll[:max(1, int(a.end * fps) - t0)]
@@ -803,7 +895,8 @@ def main():
         keyboard_review(diagnostic, keys, top, os.path.join(destination, 'keyboard-after-fit.png'))
     if progress:
         progress('detect')
-    frames = bars_to_notes(roll, keys, fps, a.threshold, progress=progress)
+    frames = bars_to_notes(roll, keys, fps, a.threshold, evidence=evidence, offset=cut, progress=progress)
+    del evidence
     if not frames: sys.exit('found the keyboard but no bars reaching it: no notes to write')
     notes = [((s + t0) / fps, (e + t0) / fps, p) for s, e, p in frames]
     families = None

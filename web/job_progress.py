@@ -15,6 +15,7 @@ PHASES = {
     'detect': ('Détection des barres', None),
     'match': ('Association des barres aux touches', 'images'),
     'notes': ('Assemblage des notes', 'touches'),
+    'verify': ('Vérification des attaques', None),
     'colors': ('Regroupement par couleur', None),
     'write': ('Écriture du MIDI', None),
 }

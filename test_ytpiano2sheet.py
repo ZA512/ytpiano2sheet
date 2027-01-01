@@ -171,11 +171,57 @@ def check_color_export(folder):
     assert B.fold([(0, 1, 24, 10), (0.5, 2, 36, 20)], 36, 96) == [(0, 2, 36, None)]
 
 
+def check_close_repetitions(tmp):
+    """A half-frame gap can disappear in both frame medians, but not in the source rows."""
+    height, top, speed = 140, 120, 7.3
+    ys = np.arange(10, 106)
+    keys = [(pitch, key_x(pitch), pitch % 12 in B.BLACK) for pitch in range(21, 109)]
+    path = os.path.join(tmp, 'short-gap.mp4')
+    writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, height))
+    for frame_index in range(58):
+        image = np.full((height, W, 3), 8, np.uint8)
+        arrival = frame_index + (top - ys) / speed
+        body = (arrival >= 22.1) & (arrival < 41.2)
+        seam = ((arrival >= 31.23) & (arrival < 31.77)) | ((arrival >= 34.23) & (arrival < 34.77))
+        for pitch in (61, 69):
+            x = round(key_x(pitch))
+            half_width = 7 if pitch == 61 else 10
+            image[ys[body], x - half_width:x + half_width] = (32, 215, 54)
+            if pitch == 61:
+                # Almost touching bars in one lane.
+                image[ys[body & seam], x - half_width:x + half_width] = 8
+            else:
+                # A dark label inside a held note is not a full-width interruption.
+                image[ys[body & seam], x - 3:x + 4] = 8
+        writer.write(image)
+    writer.release()
+    cap = cv2.VideoCapture(path)
+    evidence = B.BarEvidence()
+    roll, offset = B.read_roll(cap, ys, np.full((len(ys), W), 8), speed, top, evidence=evidence)
+    cap.release()
+    single_pass = B.bars_to_notes(roll, keys, FPS)
+    assert Counter(pitch for _, _, pitch in single_pass) == {61: 1, 69: 1}, single_pass
+    crop = 4
+    verified = B.bars_to_notes(roll[crop:], keys, FPS, evidence=evidence, offset=crop)
+    assert Counter(pitch for _, _, pitch in verified) == {61: 3, 69: 1}, verified
+    attacks = [start + crop + offset for start, _, pitch in verified if pitch == 61]
+    assert all(abs(actual - expected) < 1
+               for actual, expected in zip(attacks, (22.1, 31.77, 34.77), strict=True)), attacks
+    midi_path = os.path.join(tmp, 'short-gap.mid')
+    notes = [((start + crop + offset) / FPS, (end + crop + offset) / FPS, pitch)
+             for start, end, pitch in verified]
+    B.write_midi(B.fold(notes, *B.key_range('61')), midi_path)
+    attacks = Counter(event.note for event in mido.MidiFile(midi_path).tracks[0]
+                      if event.type == 'note_on' and event.velocity)
+    assert attacks == {61: 3, 69: 1}, attacks
+
+
 def main():
     check_keyboard()
     rng = np.random.default_rng(0)
     with tempfile.TemporaryDirectory() as tmp:
         check_color_export(tmp)
+        check_close_repetitions(tmp)
         path = os.path.join(tmp, 'synthetic.mp4')
         out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, H))
         for f in range(int(10 * FPS)): out.write(frame(f, rng))
@@ -191,8 +237,9 @@ def main():
         assert abs(v - V) < 0.05, f'bar speed {v}'
         v2 = B.bar_speed(cap, FPS, ys, bg, seconds=8.35)   # 250 frames, not a multiple of 3: once biased every lag by a frame
         assert abs(v2 - V) < 0.05, f'bar speed {v2} on a 250-frame window'
-        roll, t0, colors = B.read_roll(cap, ys, bg, v, top, color=True)
-        detected = B.bars_to_notes(roll, keys, FPS)
+        evidence = B.BarEvidence()
+        roll, t0, colors = B.read_roll(cap, ys, bg, v, top, color=True, evidence=evidence)
+        detected = B.bars_to_notes(roll, keys, FPS, evidence=evidence)
         got = [((s + t0) / FPS, (e + t0) / FPS, p) for s, e, p in detected]
         hues = [hue for hue in colors.note_hues(detected, keys, 0) if hue is not None]
         assert len(hues) >= len(got) - 2 and max(hues) - min(hues) <= 5, hues
@@ -218,6 +265,8 @@ def main():
     folded = B.fold([(s, s + d, p) for s, d, p in NOTES], lo, hi)
     assert (lo, hi) == (36, 96) and all(lo <= p <= hi for _, _, p in folded)
     assert sorted({p % 12 for _, _, p in folded}) == sorted({p % 12 for _, _, p in NOTES})
+    touching = [(0.1, 0.2, 102), (0.2, 0.3, 102)]
+    assert B.fold(touching, lo, hi) == [(0.1, 0.2, 90), (0.2, 0.3, 90)]
     assert B.key_range('C3-C5') == (48, 72) and B.note_number('Bb3') == 58 and B.note_number('A0') == 21
     print('SELFTEST OK')
 
