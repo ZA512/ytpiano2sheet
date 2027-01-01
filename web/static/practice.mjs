@@ -647,11 +647,16 @@ function setup(notes, timing, savedLoop) {
 }
 
 try {
-  const response = await fetch(root.dataset.notes);
+  const response = await fetch(root.dataset.notes, { cache: "no-store" });
   if (!response.ok || response.redirected) throw new Error();
-  const { notes, timing, loop } = await response.json();
+  const { notes, timing, loop, revision } = await response.json();
   if (notes.length) {
     setup(notes, timing, loop);
+    if (revision) {
+      const version = select("midi-version");
+      version.textContent = t("Version MIDI {revision}").replace("{revision}", revision);
+      version.hidden = false;
+    }
     fetch(root.dataset.opened, { method: "POST", headers: { "X-CSRF-Token": csrf } }).catch(() => {});
   } else {
     status.textContent = t("Ce morceau ne contient aucune note jouable.");

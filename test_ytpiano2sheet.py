@@ -218,8 +218,8 @@ def check_close_repetitions(tmp):
     assert attacks == {61: 3, 69: 1}, attacks
 
 
-def check_fragmented_bar(tmp, *, one_edge=False):
-    """Keep the repeat even when a label covers one side of a narrow bar."""
+def check_fragmented_bar(tmp, style='two edges'):
+    """Keep real repeats and rejoin brief changes in the bar's appearance."""
     height, top, speed = 140, 120, 7.3
     ys = np.arange(10, 106)
     keys = [(pitch, key_x(pitch), pitch % 12 in B.BLACK) for pitch in range(21, 109)]
@@ -230,11 +230,15 @@ def check_fragmented_bar(tmp, *, one_edge=False):
         image = np.full((height, W, 3), 8, np.uint8)
         arrival = frame_index + (top - ys) / speed
         body = ((arrival >= 20.25) & (arrival < 28.5)) | ((arrival >= 29.5) & (arrival < 37.75))
-        if one_edge:
+        if style == 'one edge':
             label = (arrival >= 23.5) & (arrival < 24.5)
             image[ys[body & ~label], x - 7:x + 7] = (18, 134, 25)
             image[ys[body & ~label], x + 1:x + 5] = (30, 211, 45)
             image[ys[body & label], x - 7:x + 2] = (13, 89, 25)
+        elif style == 'dark band':
+            label = (arrival >= 23.5) & (arrival < 24.5)
+            image[ys[body & ~label], x - 7:x + 7] = (32, 215, 54)
+            image[ys[body & label], x - 7:x + 7] = (9, 48, 14)
         else:
             label = (arrival >= 23.6) & (arrival < 24.4)
             image[ys[body], x - 8:x + 8] = (16, 73, 22)
@@ -245,8 +249,11 @@ def check_fragmented_bar(tmp, *, one_edge=False):
     evidence = B.BarEvidence()
     roll, offset = B.read_roll(cap, ys, np.full((len(ys), W), 8), speed, top, evidence=evidence)
     cap.release()
-    threshold = 155 if one_edge else 140
+    threshold = 155 if style == 'one edge' else 140
     assert len(B.bars_to_notes(roll, keys, FPS, th=threshold)) == 3
+    if style == 'dark band':
+        with patch.object(evidence, 'hues', np.full_like(evidence.hues, 255)):
+            assert len(B.bars_to_notes(roll, keys, FPS, th=threshold, evidence=evidence)) == 3
     verified = B.bars_to_notes(roll, keys, FPS, th=threshold, evidence=evidence)
     assert [pitch for _, _, pitch in verified] == [66, 66], verified
     assert abs((verified[0][1] - verified[0][0]) - (verified[1][1] - verified[1][0])) <= 1, verified
@@ -302,7 +309,8 @@ def main():
         check_color_export(tmp)
         check_close_repetitions(tmp)
         check_fragmented_bar(tmp)
-        check_fragmented_bar(tmp, one_edge=True)
+        check_fragmented_bar(tmp, 'one edge')
+        check_fragmented_bar(tmp, 'dark band')
         check_audio_verification(tmp)
         path = os.path.join(tmp, 'synthetic.mp4')
         out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, H))

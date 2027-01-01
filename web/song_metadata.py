@@ -13,10 +13,12 @@ def song_metadata_path(midi):
     return midi.with_name(midi.name + '.song.json')
 
 
-def write_song_metadata(midi, title, *, video_id=None):
+def write_song_metadata(midi, title, *, video_id=None, verification=None):
     values = {'title': title}
     if video_id:
         values['youtube_url'] = youtube_watch_url(video_id)
+    if verification:
+        values['verification'] = verification
     target = song_metadata_path(midi)
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.song-', delete=False) as handle:
         temporary = Path(handle.name)
@@ -27,13 +29,16 @@ def write_song_metadata(midi, title, *, video_id=None):
         temporary.unlink(missing_ok=True)
 
 
-def read_song_metadata(midi):
+def song_details(midi):
     try:
         values = json.loads(song_metadata_path(midi).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         values = {}
-    if not isinstance(values, dict):
-        values = {}
+    return values if isinstance(values, dict) else {}
+
+
+def read_song_metadata(midi):
+    values = song_details(midi)
     title = values.get('title')
     url = values.get('youtube_url')
     video_id = None

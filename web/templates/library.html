@@ -101,6 +101,20 @@
                 <div class="song-detail-body">
                   <p class="song-detail-title">{{ song.title }}</p>
                   {% if warning %}<p class="song-warning">{{ warning }}</p>{% endif %}
+                  {% set report = verification[song.id] %}
+                  {% if report.revision %}<p class="hint">{{ t('Version MIDI {revision}', revision=report.revision) }}</p>{% endif %}
+                  {% if report.visual_merged is defined %}
+                    <p class="hint">{{ t('Coupures recollées à l’image · {count}', count=report.visual_merged) }}</p>
+                  {% endif %}
+                  {% if report.audio_state == 'checked' %}
+                    <p class="hint">{{ t('Coupures recollées avec le son · {count}', count=report.audio_merged) }}</p>
+                  {% elif report.audio_state == 'no_audio' %}
+                    <p class="hint">{{ t('Contrôle audio indisponible · aucune bande-son exploitable') }}</p>
+                  {% elif report.audio_state in ['not_enough_anchors', 'unaligned'] %}
+                    <p class="hint">{{ t('Contrôle audio ignoré · alignement insuffisant') }}</p>
+                  {% elif report.audio_state == 'no_candidates' %}
+                    <p class="hint">{{ t('Contrôle audio non déclenché · aucun groupe de répétitions à vérifier') }}</p>
+                  {% endif %}
                   <p class="hint" data-family-count>{{ t('{count} ouverture dans la famille' if total == 1 else '{count} ouvertures dans la famille', count=total) }}</p>
                   <ul class="activity" data-activity {% if not actions %}hidden{% endif %}>
                     {% for action in actions %}<li data-activity-user="{{ action.username }}">{{ action.username }} <span>{{ action.opens }}</span></li>{% endfor %}

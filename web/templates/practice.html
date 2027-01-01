@@ -111,6 +111,7 @@
               </select>
             </label>
             <label>{{ t('BPM manuel') }} <input data-bpm type="number" min="20" max="300" placeholder="MIDI"></label>
+            <p class="hint" data-midi-version hidden></p>
             <p class="hint">{{ t('Molette sur le curseur ou le piano : ±0,10 s. Avec Maj : ±0,01 s. Glisse les repères A et B pour ajuster la boucle.') }}</p>
           </div>
         </details>
@@ -118,5 +119,5 @@
     </div>
   </div>
 </section>
-<script type="module" src="{{ url_for('static', filename='practice.mjs', v=7) }}"></script>
+<script type="module" src="{{ url_for('static', filename='practice.mjs', v=8) }}"></script>
 {% endblock %}

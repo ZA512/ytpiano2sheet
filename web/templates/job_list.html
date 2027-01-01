@@ -27,6 +27,9 @@
       <p class="{% if job.error %}job-error{% else %}hint{% endif %}">{{ job.error or job.warning }}</p>
     {% endif %}
     {% else %}
+      {% if job.id != job.song_id %}
+        <p class="hint">{{ t('MIDI remplacé · version {revision}', revision=job.id[:8]) }}</p>
+      {% endif %}
       <div class="job-links">
         <a class="quiet" href="{{ url_for('practice', job_id=job.song_id) }}">{{ t('Jouer') }}</a>
         <a class="quiet" href="{{ url_for('library', _anchor='song-' + job.song_id) }}">{{ t('Voir dans la bibliothèque') }}</a>

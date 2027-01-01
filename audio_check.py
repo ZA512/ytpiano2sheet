@@ -121,7 +121,7 @@ def verify_attacks(notes, path, fps, origin, *, color_change=None, progress=None
     """Merge a disputed seam only inside a phrase with independently heard attacks."""
     lanes, groups = adjacent_groups(notes, fps)
     if not groups:
-        return notes, None
+        return notes, {'audio_state': 'no_candidates'}
     def clock(frame):
         return (frame + origin) / fps
 
@@ -134,19 +134,19 @@ def verify_attacks(notes, path, fps, origin, *, color_change=None, progress=None
                 anchors.append((pitch, clock(start)))
             prev_end = end
     if len(anchors) < 6:
-        return notes, 'not enough clear notes to align sound and image'
+        return notes, {'audio_state': 'not_enough_anchors'}
     if progress:
         progress('audio')
     signal = decode_audio(path, clock(max(end for _, end, _ in notes)) + .4)
     if signal is None or len(signal) < RATE // 2 or not np.isfinite(signal).all():
-        return notes, 'no usable soundtrack'
+        return notes, {'audio_state': 'no_audio'}
     pitches = sorted(lanes)
     energies = dict(zip(pitches, pitch_energy(signal, pitches).T))
     attacks = {pitch: attack_times(energy) for pitch, energy in energies.items()}
     tolerance = max(.023, .9 / fps)
     delay = alignment(anchors, attacks, tolerance)
     if delay is None:
-        return notes, 'sound and image did not align reliably'
+        return notes, {'audio_state': 'unaligned'}
     result = list(notes)
     merged = 0
     for group in groups:
@@ -169,4 +169,4 @@ def verify_attacks(notes, path, fps, origin, *, color_change=None, progress=None
                 merged += 1
             else:
                 first = index
-    return sorted(note for note in result if note is not None), f'{merged} unsupported cuts removed'
+    return sorted(note for note in result if note is not None), {'audio_state': 'checked', 'audio_merged': merged}

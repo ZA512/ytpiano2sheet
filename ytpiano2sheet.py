@@ -305,6 +305,7 @@ class BarEvidence:
     """Keep row samples at their fractional arrival phases before the frame median."""
 
     phases = 4
+    no_hue = 255
 
     def prepare(self, arrivals, length, width):
         fraction = arrivals - np.rint(arrivals)
@@ -312,13 +313,24 @@ class BarEvidence:
         self.rows = [np.flatnonzero(phase == i) for i in range(self.phases)]
         self.stride = max(1, width // 500)
         self.samples = np.zeros((length, self.phases, len(range(0, width, self.stride))), np.uint8)
+        self.hues = np.full(self.samples.shape, self.no_hue, np.uint8)
         self.valid = np.zeros((length, self.phases), bool)
 
-    def emit(self, index, pixels, good, seen):
+    def foreground_hues(self, pixels, signal):
+        hsv = cv2.cvtColor(pixels[:, ::self.stride], cv2.COLOR_BGR2HSV)
+        colored = (signal[:, ::self.stride] >= 16) & (hsv[..., 1] >= 100) & (hsv[..., 2] >= 26)
+        # Move the wrap away from red so the median of two near-red hues is still red.
+        return np.where(colored, (hsv[..., 0] + 15) % 180, self.no_hue)
+
+    def emit(self, index, pixels, hues, good, seen):
         for phase, rows in enumerate(self.rows):
             usable = rows[good[rows]]
             if len(usable) >= 3 and len(usable) > seen[rows].sum() / 2:
                 self.samples[index, phase] = np.median(pixels[usable, ::self.stride], axis=0)
+                palette = hues[usable]
+                middle = len(palette) // 2
+                palette.partition(middle, axis=0)
+                self.hues[index, phase] = palette[middle]
                 self.valid[index, phase] = True
 
     def lane(self, start, end, center, width):
@@ -365,7 +377,18 @@ class BarEvidence:
             if (last - first >= 2 and span >= max(.30 * width, .45 * full_body.sum() * self.stride)
                     and np.any(np.abs(x[first:last]) <= .15 * width)):
                 return True
-        return False
+        # Bright outlines or dark print can destroy contrast without erasing the
+        # bar's hue. Only accept color that continues across the lane's core.
+        hue = self.hues[start:end, :, lo:hi].reshape(-1, hi - lo)
+        prior = np.median(hue[before][valid[before]], axis=0)
+        subsequent = np.median(hue[after][valid[after]], axis=0)
+        middle = hue[inside][valid[inside]]
+        color_matches = (full_body & (prior < 180) & (subsequent < 180)
+                         & (np.abs((subsequent - prior + 90) % 180 - 90) <= 10))
+        color_matches &= ((middle < 180) & (np.abs((middle - prior + 90) % 180 - 90) <= 10)).all(axis=0)
+        return any(x[first] < 0 < x[last - 1] and last - first >= 3
+                   and (last - first) * self.stride >= .35 * width
+                   for first, last in runs(color_matches))
 
 
 def read_roll(cap, ys, bg, v, top, *, color=False, evidence=None, progress=None):
@@ -378,6 +401,7 @@ def read_roll(cap, ys, bg, v, top, *, color=False, evidence=None, progress=None)
     roll = np.zeros((total + B, bg.shape[1]), np.uint8); rows_i = np.arange(n)
     if evidence is not None:
         evidence.prepare(arrivals, len(roll), roll.shape[1])
+        hue_buf = np.empty((B, n, evidence.samples.shape[-1]), np.uint8)
     if color:
         from color_tracks import ColorRoll
         colors = ColorRoll(len(roll), n, roll.shape[1])
@@ -389,7 +413,7 @@ def read_roll(cap, ys, bg, v, top, *, color=False, evidence=None, progress=None)
         # Unknown when most of its rows saw a card: the few left all saw the same moment (say a title before it filled the screen)
         if got[k].sum() > seen[k].sum() / 2: roll[T - s0] = np.median(buf[k][got[k]], 0)
         if evidence is not None:
-            evidence.emit(T - s0, buf[k], got[k], seen[k])
+            evidence.emit(T - s0, buf[k], hue_buf[k], got[k], seen[k])
         got[k] = seen[k] = False
 
     f = 0
@@ -397,10 +421,13 @@ def read_roll(cap, ys, bg, v, top, *, color=False, evidence=None, progress=None)
         ok, frame = cap.read()
         if not ok: break
         k = (f + shift - s0) % B
-        sig = np.clip(value(frame[ys]).astype(int) - bg, 0, 255)
+        pixels = frame[ys]
+        sig = np.clip(value(pixels).astype(int) - bg, 0, 255)
         seen[k, rows_i] = True
         if not lit_up(sig):
             buf[k, rows_i] = sig; got[k, rows_i] = True  # card frames are left to the other rows
+            if evidence is not None:
+                hue_buf[k, rows_i] = evidence.foreground_hues(pixels, sig)
             if color:
                 colors.sample(frame, ys, sig, f + shift - s0)
         emit(f + s0)                                           # the last row for this keyboard frame just arrived
@@ -539,7 +566,7 @@ def repeat_boundaries(values, valid, phases, threshold):
     return cuts
 
 
-def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress=None):
+def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress=None, report=None):
     """Notes (start frame, end frame, midi) from the roll. Each row's bright runs go to the key whose centre is nearest; a run too wide for one bar is split over the set of keys whose bars fit it best."""
     centers = np.array([x for _, x, _ in keys]); black = np.array([b for _, _, b in keys])
     ww = np.median(np.diff(centers[~black]))
@@ -621,7 +648,10 @@ def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress
         lanes = {pitch: (center, width[black]) for pitch, center, black in keys}
         joined = reconnect_fragmented_bars(notes, lanes, fps, th, junk, evidence, offset)
         verified = split_repeated_bars(joined, lanes, fps, th, junk, evidence, offset)
-        log(f'visual repeat check: {len(verified) - len(joined)} attacks recovered, {len(notes) - len(joined)} false cuts removed')
+        recovered, merged = len(verified) - len(joined), len(notes) - len(joined)
+        log(f'visual repeat check: {recovered} attacks recovered, {merged} false cuts removed')
+        if report is not None:
+            report.update(visual_recovered=recovered, visual_merged=merged)
         notes = verified
     return sorted(notes)
 
@@ -861,6 +891,7 @@ def main():
     ap.add_argument('--strict-calibration', action='store_true', help='require a note reference if the keyboard could fit at several octaves')
     ap.add_argument('--color-tracks', action='store_true', help='export one MIDI track per bar color family')
     ap.add_argument('--no-audio-check', action='store_true', help='use visual verification only, even when the file has audio')
+    ap.add_argument('--verification-report', help=argparse.SUPPRESS)
     ap.add_argument('--progress', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--meter', help='meter for the sheet: 3 or 4 (quarters per bar), or 6/8, 9/8, 12/8 (default: guessed, 3 or 4)')
     ap.add_argument('--key', help='key for the sheet, e.g. D, or d for D minor (default: guessed)')
@@ -959,7 +990,8 @@ def main():
         keyboard_review(diagnostic, keys, top, os.path.join(destination, 'keyboard-after-fit.png'))
     if progress:
         progress('detect')
-    frames = bars_to_notes(roll, keys, fps, a.threshold, evidence=evidence, offset=cut, progress=progress)
+    report = {'audio_state': 'disabled'}
+    frames = bars_to_notes(roll, keys, fps, a.threshold, evidence=evidence, offset=cut, progress=progress, report=report)
     del evidence
     if not frames: sys.exit('found the keyboard but no bars reaching it: no notes to write')
     if not a.no_audio_check:
@@ -974,9 +1006,13 @@ def main():
                 first, second = hues
                 return first is not None and second is not None and hue_distance(first, second) > 24
 
-        frames, report = verify_attacks(frames, path, fps, t0, color_change=color_change, progress=progress)
-        if report is not None:
-            log(f'audio repeat check: {report}')
+        frames, audio = verify_attacks(frames, path, fps, t0, color_change=color_change, progress=progress)
+        report.update(audio)
+        if audio['audio_state'] != 'no_candidates':
+            status = {'not_enough_anchors': 'not enough clear notes to align sound and image',
+                      'no_audio': 'no usable soundtrack', 'unaligned': 'sound and image did not align reliably'}
+            detail = status.get(audio['audio_state'], f"{audio.get('audio_merged', 0)} unsupported cuts removed")
+            log(f'audio repeat check: {detail}')
     notes = [((s + t0) / fps, (e + t0) / fps, p) for s, e, p in frames]
     families = None
     if with_colors:
@@ -1005,6 +1041,9 @@ def main():
         written += sheet.write([(s, e, p, 80) for s, e, p in notes], stem, title, formats, find_mscore(), a.meter, a.key)
     if {'wav', 'm4a'} & formats:
         render(notes, stem, formats); written += [f'{stem}.{f}' for f in ('wav', 'm4a') if f in formats]
+    if a.verification_report:
+        with open(a.verification_report, 'w', encoding='utf-8') as file:
+            json.dump(report, file)
     log('wrote:\n  ' + '\n  '.join(written))
 
 

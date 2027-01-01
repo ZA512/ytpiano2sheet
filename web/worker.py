@@ -225,8 +225,9 @@ def convert(root, job):
             raise ConversionError('Le fichier vidéo envoyé est introuvable.')
     update(root, job_id, 'converting', title=title)
     with tempfile.TemporaryDirectory(dir=root / 'work') as path:
+        report_path = Path(path) / 'verification.json'
         arguments = [sys.executable, str(ROOT / 'ytpiano2sheet.py'), str(video), '-f', 'mid',
-                     '-k', job['keys'], '-o', path, '--progress']
+                     '-k', job['keys'], '-o', path, '--progress', '--verification-report', str(report_path)]
         if job['colors']:
             arguments.append('--color-tracks')
         for field in ('lowest', 'anchor', 'keyboard_band'):
@@ -242,8 +243,11 @@ def convert(root, job):
         midi = files[0]
         tracks = midi.with_suffix('.tracks.json')
         target = root / 'midi' / f'{job_id}.mid'
+        report = json.loads(report_path.read_text(encoding='utf-8')) if report_path.is_file() else {}
+        report['revision'] = job_id[:8]
         update(root, job_id, 'publishing', title=title)
-        write_song_metadata(target, title, video_id=job['source'] if job['kind'] == 'youtube' else None)
+        write_song_metadata(target, title, video_id=job['source'] if job['kind'] == 'youtube' else None,
+                            verification=report)
         if tracks.is_file():
             tracks.replace(target.with_suffix('.tracks.json'))
         else:

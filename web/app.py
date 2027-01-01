@@ -24,6 +24,7 @@ from web.difficulty import LEVELS, title_level
 from web.i18n import browser_messages, preferred_language, translate, translate_job_message
 from web.job_progress import job_view
 from web.practice import piano_roll
+from web.song_metadata import song_details
 from web.source import MAX_YOUTUBE_LINKS, VIDEO_EXTENSIONS, YouTubeListError, youtube_ids
 from web.storage import data_directory, database, initialize, midi_file, safe_title, song_filename
 from ytpiano2sheet import HAND_NAMES, KEYBOARDS, calibration_note, keyboard_anchor, keyboard_band
@@ -207,6 +208,10 @@ def create_app(root=None, credentials=None):
         path = midi_file(root, song).with_suffix('.tracks.json')
         return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else []
 
+    def verification(midi):
+        report = song_details(midi).get('verification')
+        return report if isinstance(report, dict) else {}
+
     @app.get('/')
     def library():
         username = session['user']
@@ -229,6 +234,7 @@ def create_app(root=None, credentials=None):
                               for track in metadata(song)]
         return render_template('library.html', songs=songs, activity=activity, tracks=tracks,
                                levels=LEVELS, title_level=title_level,
+                               verification={song['id']: verification(midi_file(root, song)) for song in songs},
                                job_message=partial(translate_job_message, language=g.language))
 
     def recent_jobs():
@@ -447,12 +453,14 @@ def create_app(root=None, credentials=None):
                 'SELECT start, end, enabled FROM practice_loops WHERE job_id=? AND username=?', (job_id, username),
             ).fetchone()
         try:
-            roll = piano_roll(mido.MidiFile(midi_file(root, song)), hands)
+            path = midi_file(root, song)
+            roll = piano_roll(mido.MidiFile(path), hands)
         except (OSError, ValueError, EOFError, ZeroDivisionError):
             abort(400, 'Impossible de lire ce MIDI.')
         if roll['timing'] and song['kind'] in ('youtube', 'upload'):
             roll['timing']['writtenTempo'] = False
         roll['loop'] = {**dict(loop), 'enabled': bool(loop['enabled'])} if loop else None
+        roll['revision'] = verification(path).get('revision')
         return jsonify(roll)
 
     @app.post('/songs/<job_id>/practice/loop')

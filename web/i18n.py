@@ -101,6 +101,11 @@ ENGLISH = {
     'Ouvrir Symplethesia et télécharger le MIDI': 'Open Symplethesia and download the MIDI',
     'Détails du morceau': 'Song details',
     'Détails du morceau avec avertissement d’octave': 'Song details with octave warning',
+    'Coupures recollées à l’image · {count}': 'False cuts joined using video · {count}',
+    'Coupures recollées avec le son · {count}': 'False cuts joined using audio · {count}',
+    'Contrôle audio indisponible · aucune bande-son exploitable': 'Audio check unavailable · no usable soundtrack',
+    'Contrôle audio ignoré · alignement insuffisant': 'Audio check skipped · insufficient alignment',
+    'Contrôle audio non déclenché · aucun groupe de répétitions à vérifier': 'Audio check skipped · no group of repeated notes to check',
     'Partager le MIDI': 'Share MIDI',
     'Supprimer': 'Delete',
     'Ce morceau sera retiré de la bibliothèque de toute la famille.': 'This song will be removed from the shared family library.',
@@ -128,6 +133,7 @@ ENGLISH = {
     'Liens YouTube': 'YouTube links',
     'Refaire les MIDI déjà présents': 'Regenerate existing MIDI files',
     'Refaire le MIDI': 'Regenerate MIDI',
+    'MIDI remplacé · version {revision}': 'MIDI replaced · version {revision}',
     'Ce MIDI est déjà dans la bibliothèque.': 'This MIDI is already in the library.',
     '{count} vidéos ont déjà un MIDI dans la bibliothèque.': '{count} videos already have a MIDI in the library.',
     'Cette vidéo est déjà dans la file de conversion.': 'This video is already in the conversion queue.',
@@ -225,6 +231,7 @@ ENGLISH = {
 
 # Browser-side actions and messages.
 ENGLISH_BROWSER = {
+    'Version MIDI {revision}': 'MIDI version {revision}',
     'Tempo à la vitesse de lecture': 'Tempo at playback speed',
     'Tempo par défaut': 'Default tempo',
     'Mesure par défaut': 'Default time signature',

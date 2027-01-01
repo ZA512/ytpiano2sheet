@@ -253,8 +253,10 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual([step['status'] for step in complete['steps']], ['done', 'done', 'done'])
         self.assertIsNone(complete['progress'])
         job_id = job['id']
-        self.assertEqual(json.loads((self.root / 'midi' / f'{job_id}.mid.song.json').read_text(encoding='utf-8')),
-                         {'title': 'Étude familiale'})
+        details = json.loads((self.root / 'midi' / f'{job_id}.mid.song.json').read_text(encoding='utf-8'))
+        self.assertEqual(details['title'], 'Étude familiale')
+        self.assertEqual(details['verification']['revision'], job_id[:8])
+        self.assertIn('visual_merged', details['verification'])
         midi = mido.MidiFile(self.root / 'midi' / f'{job_id}.mid')
         expected = Counter(p for _, _, p in fold([(start, start + duration, pitch) for start, duration, pitch in NOTES], 36, 96))
         actual = Counter(event.note for track in midi.tracks for event in track if event.type == 'note_on' and event.velocity)
@@ -550,7 +552,13 @@ class FamilyAppTest(unittest.TestCase):
             db.execute("INSERT INTO practice_loops VALUES ('song', 'alice', 0, 1, 1)")
             db.execute("INSERT INTO hand_choices VALUES ('song', 'alice', 2, 'left')")
         original = self.root / 'midi' / 'recovered.mid'
-        mido.MidiFile().save(original)
+        midi = mido.MidiFile()
+        track = midi.add_track()
+        track.append(mido.Message('note_on', note=57))
+        track.append(mido.Message('note_off', note=57, time=960))
+        midi.save(original)
+        notes_url = '/songs/song/notes'
+        self.assertEqual([note['pitch'] for note in alice.get(notes_url).get_json()['notes']], [57])
 
         self.post(bob, '/songs/song/regenerate')
         self.post(alice, '/songs/song/delete')
@@ -561,6 +569,7 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(bob.get('/jobs').get_json()[0]['state'], 'failed')
         with self.post(bob, '/songs/song/file', share='1') as downloaded:
             self.assertEqual(downloaded.data, original.read_bytes())
+        self.assertEqual([note['pitch'] for note in alice.get(notes_url).get_json()['notes']], [57])
 
         self.post(bob, '/convert', url='https://youtu.be/abcdefghijk', redo='1', keys='49')
 
@@ -571,6 +580,8 @@ class FamilyAppTest(unittest.TestCase):
             track.append(mido.Message('note_on', note=60))
             track.append(mido.Message('note_off', note=60, time=960))
             midi.save(folder / 'new.mid')
+            report = Path(command[command.index('--verification-report') + 1])
+            report.write_text('{"visual_merged": 1, "audio_state": "no_audio"}', encoding='utf-8')
             return 0, ''
 
         with patch('web.worker.acquire', return_value=(Path('cached.mp4'), 'Étude')), \
@@ -586,14 +597,24 @@ class FamilyAppTest(unittest.TestCase):
         with self.post(alice, '/songs/song/file', share='1') as downloaded:
             self.assertEqual(downloaded.status_code, 200)
             self.assertEqual(downloaded.data, (self.root / 'midi' / song['midi_path']).read_bytes())
-        self.assertEqual(alice.get('/songs/song/notes').get_json()['loop'], {'start': 0, 'end': 1, 'enabled': True})
-        self.assertIn('href="/songs/song/practice"', bob.get('/jobs', headers={'Accept': 'text/html'}).text)
+        response = alice.get(notes_url)
+        self.assertIn('no-store', response.headers['Cache-Control'])
+        roll = response.get_json()
+        self.assertEqual(roll['loop'], {'start': 0, 'end': 1, 'enabled': True})
+        self.assertEqual([note['pitch'] for note in roll['notes']], [60])
+        revision = Path(song['midi_path']).stem[:8]
+        self.assertEqual(roll['revision'], revision)
+        jobs = bob.get('/jobs', headers={'Accept': 'text/html'}).text
+        self.assertIn('href="/songs/song/practice"', jobs)
+        self.assertIn(f'MIDI remplacé · version {revision}', jobs)
         with redirect_stdout(StringIO()):
             rebuild_library(self.root)
         library = alice.get('/').text
         self.assertEqual(library.count('data-download-form'), 1)
         self.assertIn('data-level="easy"', library)
         self.assertIn('data-opens="4"', library)
+        self.assertIn(f'Version MIDI {revision}', library)
+        self.assertIn('aucune bande-son exploitable', library)
 
     def test_delete_removes_only_the_selected_duplicate_for_everyone(self):
         alice = self.sign_in('alice')
