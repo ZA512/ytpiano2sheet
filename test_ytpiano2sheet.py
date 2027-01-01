@@ -4,10 +4,12 @@
 # dependencies = ["numpy", "opencv-python-headless", "mido"]
 # ///
 """Self-test: draw a falling-bars video with known notes, read it back, compare. Also checks the keyboard fold."""
-import json, os, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile, wave
 from collections import Counter
+from unittest.mock import patch
 import cv2, mido, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from audio_check import RATE, verify_attacks
 import ytpiano2sheet as B
 from color_tracks import color_families
 
@@ -216,8 +218,8 @@ def check_close_repetitions(tmp):
     assert attacks == {61: 3, 69: 1}, attacks
 
 
-def check_fragmented_bar(tmp):
-    """A dark label with continuous side rails cuts one of two equal bars in the first pass."""
+def check_fragmented_bar(tmp, *, one_edge=False):
+    """Keep the repeat even when a label covers one side of a narrow bar."""
     height, top, speed = 140, 120, 7.3
     ys = np.arange(10, 106)
     keys = [(pitch, key_x(pitch), pitch % 12 in B.BLACK) for pitch in range(21, 109)]
@@ -228,21 +230,69 @@ def check_fragmented_bar(tmp):
         image = np.full((height, W, 3), 8, np.uint8)
         arrival = frame_index + (top - ys) / speed
         body = ((arrival >= 20.25) & (arrival < 28.5)) | ((arrival >= 29.5) & (arrival < 37.75))
-        label = (arrival >= 23.6) & (arrival < 24.4)
-        image[ys[body], x - 8:x + 8] = (16, 73, 22)
-        image[ys[body & ~label], x - 5:x + 5] = (32, 215, 54)
+        if one_edge:
+            label = (arrival >= 23.5) & (arrival < 24.5)
+            image[ys[body & ~label], x - 7:x + 7] = (18, 134, 25)
+            image[ys[body & ~label], x + 1:x + 5] = (30, 211, 45)
+            image[ys[body & label], x - 7:x + 2] = (13, 89, 25)
+        else:
+            label = (arrival >= 23.6) & (arrival < 24.4)
+            image[ys[body], x - 8:x + 8] = (16, 73, 22)
+            image[ys[body & ~label], x - 5:x + 5] = (32, 215, 54)
         writer.write(image)
     writer.release()
     cap = cv2.VideoCapture(path)
     evidence = B.BarEvidence()
     roll, offset = B.read_roll(cap, ys, np.full((len(ys), W), 8), speed, top, evidence=evidence)
     cap.release()
-    assert len(B.bars_to_notes(roll, keys, FPS, th=140)) == 3
-    verified = B.bars_to_notes(roll, keys, FPS, th=140, evidence=evidence)
+    threshold = 155 if one_edge else 140
+    assert len(B.bars_to_notes(roll, keys, FPS, th=threshold)) == 3
+    verified = B.bars_to_notes(roll, keys, FPS, th=threshold, evidence=evidence)
     assert [pitch for _, _, pitch in verified] == [66, 66], verified
     assert abs((verified[0][1] - verified[0][0]) - (verified[1][1] - verified[1][0])) <= 1, verified
     assert all(abs(start + offset - expected) < 1
                for (start, _, _), expected in zip(verified, (20.25, 29.5), strict=True)), verified
+
+
+def check_audio_verification(tmp):
+    anchors = [(12, 18, 60), (24, 30, 67), (37, 43, 76), (51, 57, 65), (65, 71, 72), (77, 83, 60), (89, 95, 67)]
+    fragments = [(108, 111, 75), (112, 115, 75), (116, 123, 75)]
+    true_repeats = [(133, 135, 80), (136, 138, 80), (139, 142, 80)]
+    other_pitch = (112, 117, 69)  # Its attack must not confirm the false boundary on pitch 75.
+    seen = sorted([*anchors, *fragments, *true_repeats, other_pitch])
+    expected = sorted([*anchors, (108, 115, 75), fragments[-1], *true_repeats, other_pitch])
+    origin = 4
+    signal = np.zeros(6 * RATE, np.float32)
+    for onset, release, pitch in expected:
+        start = round(((onset + origin) / FPS + .08) * RATE)
+        duration = (release - onset) / FPS
+        t = np.arange(round((duration + .035) * RATE)) / RATE
+        envelope = np.minimum(t / .005, 1) * np.exp(-1.3 * t - 90 * np.maximum(t - duration, 0))
+        frequency = 440 * 2 ** ((pitch - 69) / 12)
+        signal[start:start + len(t)] += .2 * envelope * np.sin(2 * np.pi * frequency * t)
+
+    with patch('audio_check.decode_audio', return_value=signal):
+        repaired, _ = verify_attacks(seen, 'unused.mp4', FPS, origin)
+        assert repaired == expected, repaired
+        separate_colors, _ = verify_attacks(seen, 'unused.mp4', FPS, origin, color_change=lambda *_: True)
+        assert separate_colors == seen, separate_colors
+    with patch('audio_check.decode_audio', return_value=np.roll(signal, RATE)):
+        unaligned, _ = verify_attacks(seen, 'unused.mp4', FPS, origin)
+        assert unaligned == seen, unaligned
+    with patch('audio_check.decode_audio', return_value=None):
+        no_audio, _ = verify_attacks(seen, 'unused.mp4', FPS, origin)
+        assert no_audio == seen, no_audio
+
+    if shutil.which('ffmpeg'):
+        sound_path = os.path.join(tmp, 'attacks.wav')
+        path = os.path.join(tmp, 'attacks.mp4')
+        with wave.open(sound_path, 'wb') as sound:
+            sound.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
+            sound.writeframes((signal * 32767).astype('<i2').tobytes())
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=128x144:r=30',
+                        '-i', sound_path, '-c:v', 'mpeg4', '-c:a', 'aac', '-shortest', path], check=True)
+        repaired, status = verify_attacks(seen, path, FPS, origin)
+        assert repaired == expected, (status, repaired)
 
 
 def main():
@@ -252,6 +302,8 @@ def main():
         check_color_export(tmp)
         check_close_repetitions(tmp)
         check_fragmented_bar(tmp)
+        check_fragmented_bar(tmp, one_edge=True)
+        check_audio_verification(tmp)
         path = os.path.join(tmp, 'synthetic.mp4')
         out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, H))
         for f in range(int(10 * FPS)): out.write(frame(f, rng))

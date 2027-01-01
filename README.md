@@ -222,6 +222,7 @@ Run in a terminal without options and it asks which outputs you want, what keybo
 | `--color-tracks` | export one MIDI track per bar color family and keep low-confidence notes together on an unnamed track |
 | `--start`, `--end` | only read the video between these times in seconds (title cards and end screens are usually skipped on their own) |
 | `--threshold` | brightness a bar must reach, when some bars are drawn darker than the measured threshold and get missed |
+| `--no-audio-check` | use visual verification only, even when the source video contains audio |
 
 Examples:
 
@@ -268,7 +269,7 @@ With `-k 61` (or any size or range), notes outside your keyboard move up or down
 uv run test_ytpiano2sheet.py
 ```
 
-Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. It also draws synthetic falling-bars videos with known notes and tests normal detection, closely repeated notes, the pop-up filter and the keyboard fold. It prints `SELFTEST OK`.
+Checks calibration for seven starting note classes, several keyboard sizes, cropped and noisy keyboards, and manual pitch references. The synthetic fixtures cover genuine repeats, text masking one side of a bar, a false cut with sustained audio, and the keyboard fold. It prints `SELFTEST OK`.
 
 The family app tests cover authentication, browser language selection, a real offline video conversion, the shared library, MIDI downloads, per-user settings and YouTube cache reuse.
 
@@ -278,6 +279,8 @@ uv run --python 3.13 --with-requirements web/requirements.txt --with numpy \
 ```
 
 ## Accuracy and limits
+
+The detector checks narrow bar shapes across several scan lines. When short repeated notes remain ambiguous and the input file already contains a soundtrack, FFmpeg is used to align it against clear visual attacks. A disputed cut can be removed when the detected pitch sustains through it and other attacks on that pitch agree with the image. Files without audio, video-only downloads and soundtracks that cannot be aligned use visual detection alone.
 
 Tested on two hand-checked videos: "Je te laisserai des mots" (30 fps, gradient bars, moon logo, sparks; 989 of 990 hand-verified notes) and "La Maritza" (60 fps, glowing pill bars, heavy particle clouds; 947 of 947 against an independent reading of the key presses). Then on 39 more YouTube videos from about 30 channels: classic Synthesia (including 480p and 720p uploads), Rousseau, Sheet Music Boss, PHianonize, TutorialsByHugo (sheet music above the bars), keyboard strips over a camera shot, beginner channels with 19 to 37 keys, SeeMusic and Embers visualizers, vertical Shorts. Every one that has bars came out at the right pitch against its own soundtrack, and the six with a public-domain score (Für Elise, Gymnopédie No. 1, Bach's Prelude in C, Chopin's Nocturne Op. 9 No. 2) agree with it on 86 to 99% of the notes, at the right octave; the rest is the player's own version.
 

@@ -331,7 +331,7 @@ class BarEvidence:
         return pixels.max(axis=2).ravel(), self.valid[start:end].ravel()
 
     def bridges(self, start, end, center, width, left, right, threshold):
-        """Check for a continuous bright strip on each side of a candidate cut."""
+        """Check whether the same bar body extends through a candidate cut."""
         valid = self.valid[start:end].ravel()
         before = slice(max(0, left - 2 * self.phases), left)
         after = slice(right, right + 2 * self.phases)
@@ -343,22 +343,29 @@ class BarEvidence:
             low, high = frame * self.phases, (frame + 1) * self.phases
             if not valid[max(left, low):min(right, high)].any():
                 return False
-        for sign in (-1, 1):
-            near, far = sorted((center + sign * .30 * width, center + sign * .51 * width))
-            lo = max(0, int(np.ceil(near / self.stride)))
-            hi = min(self.samples.shape[2], int(far / self.stride) + 1)
-            if lo >= hi:
-                return False
-            stripe = self.samples[start:end, :, lo:hi].reshape(-1, hi - lo)
-            edge_before = np.median(stripe[before][valid[before]], axis=0)
-            edge_after = np.median(stripe[after][valid[after]], axis=0)
-            floor = max(24, .40 * threshold)
-            lit = np.minimum(edge_before, edge_after) >= floor
-            floor = np.maximum(floor, .55 * np.maximum(edge_before, edge_after))
-            lit &= (stripe[inside][valid[inside]] >= floor).all(axis=0)
-            if not lit.any():
-                return False
-        return True
+        lo = max(0, int(np.ceil((center - .51 * width) / self.stride)))
+        hi = min(self.samples.shape[2], int((center + .51 * width) / self.stride) + 1)
+        if lo >= hi:
+            return False
+        x = np.arange(lo, hi) * self.stride - center
+        stripe = self.samples[start:end, :, lo:hi].reshape(-1, hi - lo)
+        edge_before = np.median(stripe[before][valid[before]], axis=0)
+        edge_after = np.median(stripe[after][valid[after]], axis=0)
+        floor = max(24, .40 * threshold)
+        shared = np.minimum(edge_before, edge_after) >= floor
+        floor = np.maximum(floor, .55 * np.maximum(edge_before, edge_after))
+        continuous = shared & (stripe[inside][valid[inside]] >= floor).all(axis=0)
+        if continuous[x <= -.30 * width].any() and continuous[x >= .30 * width].any():
+            return True
+        # A label can cover one edge of a narrow bar. A single bright edge can
+        # also come from a neighbor, so require a wide strip reaching the core.
+        full_body = shared & (np.minimum(edge_before, edge_after) >= .70 * threshold)
+        for first, last in runs(continuous & full_body):
+            span = (last - first) * self.stride
+            if (last - first >= 2 and span >= max(.30 * width, .45 * full_body.sum() * self.stride)
+                    and np.any(np.abs(x[first:last]) <= .15 * width)):
+                return True
+        return False
 
 
 def read_roll(cap, ys, bg, v, top, *, color=False, evidence=None, progress=None):
@@ -853,6 +860,7 @@ def main():
     ap.add_argument('--calibrate-only', action='store_true', help='diagnose the keyboard from a video or image without reading the bars')
     ap.add_argument('--strict-calibration', action='store_true', help='require a note reference if the keyboard could fit at several octaves')
     ap.add_argument('--color-tracks', action='store_true', help='export one MIDI track per bar color family')
+    ap.add_argument('--no-audio-check', action='store_true', help='use visual verification only, even when the file has audio')
     ap.add_argument('--progress', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--meter', help='meter for the sheet: 3 or 4 (quarters per bar), or 6/8, 9/8, 12/8 (default: guessed, 3 or 4)')
     ap.add_argument('--key', help='key for the sheet, e.g. D, or d for D minor (default: guessed)')
@@ -954,6 +962,21 @@ def main():
     frames = bars_to_notes(roll, keys, fps, a.threshold, evidence=evidence, offset=cut, progress=progress)
     del evidence
     if not frames: sys.exit('found the keyboard but no bars reaching it: no notes to write')
+    if not a.no_audio_check:
+        from audio_check import verify_attacks
+        color_change = None
+        if with_colors:
+            from color_tracks import hue_distance
+            visual_frames = frames
+
+            def color_change(left, right):
+                hues = color_data[0].note_hues((visual_frames[left], visual_frames[right]), keys, cut)
+                first, second = hues
+                return first is not None and second is not None and hue_distance(first, second) > 24
+
+        frames, report = verify_attacks(frames, path, fps, t0, color_change=color_change, progress=progress)
+        if report is not None:
+            log(f'audio repeat check: {report}')
     notes = [((s + t0) / fps, (e + t0) / fps, p) for s, e, p in frames]
     families = None
     if with_colors:

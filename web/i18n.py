@@ -189,6 +189,7 @@ ENGLISH = {
     'Association des barres aux touches': 'Matching bars to keys',
     'Assemblage des notes': 'Assembling notes',
     'Vérification des attaques': 'Checking note attacks',
+    'Vérification avec la bande-son': 'Checking against the soundtrack',
     'Regroupement par couleur': 'Grouping notes by color',
     'Écriture du MIDI': 'Writing MIDI',
     '{size} Mio reçus': '{size} MiB received',
