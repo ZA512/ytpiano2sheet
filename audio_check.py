@@ -92,6 +92,7 @@ def adjacent_groups(notes, fps):
             lanes.setdefault(pitch, []).append(index)
     groups = []
     max_gap = max(1, round(.045 * fps))
+    short_note = max(2, round(.13 * fps))
     for lane in lanes.values():
         group = []
         for index in lane:
@@ -100,8 +101,8 @@ def adjacent_groups(notes, fps):
                 group = []
             group.append(index)
         groups.append(group)
-    return lanes, [group for group in groups if len(group) >= 3
-                   and min(notes[index][1] - notes[index][0] for index in group) <= .13 * fps]
+    return lanes, [group for group in groups if len(group) >= 2
+                   and min(notes[index][1] - notes[index][0] for index in group) <= short_note]
 
 
 def steady_at(energy, time):
@@ -147,20 +148,33 @@ def verify_attacks(notes, path, fps, origin, *, color_change=None, progress=None
     delay = alignment(anchors, attacks, tolerance)
     if delay is None:
         return notes, {'audio_state': 'unaligned'}
+    references = {}
+    for pitch, timestamp in anchors:
+        time = timestamp + delay
+        if abs(nearest_offset(attacks[pitch], np.array(time))) <= tolerance:
+            references.setdefault(pitch, []).append(time)
     result = list(notes)
     merged = 0
+    short_note = max(2, round(.13 * fps))
     for group in groups:
         pitch = notes[group[0]][2]
         times = np.array([clock(notes[index][0]) + delay for index in group])
         errors = np.abs(nearest_offset(attacks[pitch], times))
         confirmed = errors <= tolerance
-        if not confirmed[0] or confirmed.sum() < 2:
+        if not confirmed[0]:
             continue
+        if confirmed.sum() < 2:
+            # The next real attack may be farther away than the short-gap
+            # grouping limit. Accept a disputed pair only if the soundtrack
+            # reliably identifies other nearby attacks on this same key.
+            if len(group) != 2 or sum(.18 < abs(time - times[1]) <= 3
+                                      for time in references.get(pitch, ())) < 2:
+                continue
         first = group[0]
         for position, (prev, index) in enumerate(zip(group, group[1:]), 1):
             start, end, _ = notes[index]
             prev_start, prev_end, _ = notes[prev]
-            short = min(prev_end - prev_start, end - start) <= .13 * fps
+            short = min(prev_end - prev_start, end - start) <= short_note
             different_colors = color_change is not None and color_change(prev, index)
             if (short and not different_colors and errors[position] > tolerance + .012
                     and steady_at(energies[pitch], times[position])):

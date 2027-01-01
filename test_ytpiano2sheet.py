@@ -262,7 +262,7 @@ def check_fragmented_bar(tmp, style='two edges'):
 
 
 def check_audio_verification(tmp):
-    anchors = [(12, 18, 60), (24, 30, 67), (37, 43, 76), (51, 57, 65), (65, 71, 72), (77, 83, 60), (89, 95, 67)]
+    anchors = [(12, 18, 60), (24, 30, 67), (37, 43, 76), (51, 57, 65), (65, 71, 72), (77, 83, 75), (89, 95, 75)]
     fragments = [(108, 111, 75), (112, 115, 75), (116, 123, 75)]
     true_repeats = [(133, 135, 80), (136, 138, 80), (139, 142, 80)]
     other_pitch = (112, 117, 69)  # Its attack must not confirm the false boundary on pitch 75.
@@ -283,6 +283,15 @@ def check_audio_verification(tmp):
         assert repaired == expected, repaired
         separate_colors, _ = verify_attacks(seen, 'unused.mp4', FPS, origin, color_change=lambda *_: True)
         assert separate_colors == seen, separate_colors
+        # A visible release before the next real attack can leave the two
+        # fragments isolated from the rest of the group.
+        pair = sorted((set(seen) - {fragments[1]}) | {(112, 113, 75)})
+        expected_pair = sorted((set(expected) - {(108, 115, 75)}) | {(108, 113, 75)})
+        repaired_pair, _ = verify_attacks(pair, 'unused.mp4', FPS, origin)
+        assert repaired_pair == expected_pair, repaired_pair
+        sparse_reference = [note for note in pair if note != anchors[-1]]
+        unchanged_pair, _ = verify_attacks(sparse_reference, 'unused.mp4', FPS, origin)
+        assert unchanged_pair == sparse_reference, unchanged_pair
     with patch('audio_check.decode_audio', return_value=np.roll(signal, RATE)):
         unaligned, _ = verify_attacks(seen, 'unused.mp4', FPS, origin)
         assert unaligned == seen, unaligned
