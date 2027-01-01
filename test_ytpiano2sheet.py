@@ -216,12 +216,42 @@ def check_close_repetitions(tmp):
     assert attacks == {61: 3, 69: 1}, attacks
 
 
+def check_fragmented_bar(tmp):
+    """A dark label with continuous side rails cuts one of two equal bars in the first pass."""
+    height, top, speed = 140, 120, 7.3
+    ys = np.arange(10, 106)
+    keys = [(pitch, key_x(pitch), pitch % 12 in B.BLACK) for pitch in range(21, 109)]
+    x = round(key_x(66))
+    path = os.path.join(tmp, 'fragmented-bar.mp4')
+    writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, height))
+    for frame_index in range(58):
+        image = np.full((height, W, 3), 8, np.uint8)
+        arrival = frame_index + (top - ys) / speed
+        body = ((arrival >= 20.25) & (arrival < 28.5)) | ((arrival >= 29.5) & (arrival < 37.75))
+        label = (arrival >= 23.6) & (arrival < 24.4)
+        image[ys[body], x - 8:x + 8] = (16, 73, 22)
+        image[ys[body & ~label], x - 5:x + 5] = (32, 215, 54)
+        writer.write(image)
+    writer.release()
+    cap = cv2.VideoCapture(path)
+    evidence = B.BarEvidence()
+    roll, offset = B.read_roll(cap, ys, np.full((len(ys), W), 8), speed, top, evidence=evidence)
+    cap.release()
+    assert len(B.bars_to_notes(roll, keys, FPS, th=140)) == 3
+    verified = B.bars_to_notes(roll, keys, FPS, th=140, evidence=evidence)
+    assert [pitch for _, _, pitch in verified] == [66, 66], verified
+    assert abs((verified[0][1] - verified[0][0]) - (verified[1][1] - verified[1][0])) <= 1, verified
+    assert all(abs(start + offset - expected) < 1
+               for (start, _, _), expected in zip(verified, (20.25, 29.5), strict=True)), verified
+
+
 def main():
     check_keyboard()
     rng = np.random.default_rng(0)
     with tempfile.TemporaryDirectory() as tmp:
         check_color_export(tmp)
         check_close_repetitions(tmp)
+        check_fragmented_bar(tmp)
         path = os.path.join(tmp, 'synthetic.mp4')
         out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), FPS, (W, H))
         for f in range(int(10 * FPS)): out.write(frame(f, rng))

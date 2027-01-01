@@ -330,6 +330,36 @@ class BarEvidence:
         pixels = self.samples[start:end, :, left:right]
         return pixels.max(axis=2).ravel(), self.valid[start:end].ravel()
 
+    def bridges(self, start, end, center, width, left, right, threshold):
+        """Check for a continuous bright strip on each side of a candidate cut."""
+        valid = self.valid[start:end].ravel()
+        before = slice(max(0, left - 2 * self.phases), left)
+        after = slice(right, right + 2 * self.phases)
+        inside = slice(left, right)
+        if not (valid[before].any() and valid[inside].any() and valid[after].any()):
+            return False
+        # Require evidence in every video frame of the gap, including partial ends.
+        for frame in range(left // self.phases, (right - 1) // self.phases + 1):
+            low, high = frame * self.phases, (frame + 1) * self.phases
+            if not valid[max(left, low):min(right, high)].any():
+                return False
+        for sign in (-1, 1):
+            near, far = sorted((center + sign * .30 * width, center + sign * .51 * width))
+            lo = max(0, int(np.ceil(near / self.stride)))
+            hi = min(self.samples.shape[2], int(far / self.stride) + 1)
+            if lo >= hi:
+                return False
+            stripe = self.samples[start:end, :, lo:hi].reshape(-1, hi - lo)
+            edge_before = np.median(stripe[before][valid[before]], axis=0)
+            edge_after = np.median(stripe[after][valid[after]], axis=0)
+            floor = max(24, .40 * threshold)
+            lit = np.minimum(edge_before, edge_after) >= floor
+            floor = np.maximum(floor, .55 * np.maximum(edge_before, edge_after))
+            lit &= (stripe[inside][valid[inside]] >= floor).all(axis=0)
+            if not lit.any():
+                return False
+        return True
+
 
 def read_roll(cap, ys, bg, v, top, *, color=False, evidence=None, progress=None):
     """Piano roll of the bars at the keyboard line: roll[T] is what reaches the keys at frame T + t0. Every row sees each bar at a different frame; shifted back by the travel time, the rows agree on bars and disagree on everything else (particles, sparks, flares), so their median keeps the bars."""
@@ -428,25 +458,52 @@ def fit_keys(roll, keys):
     return [(p, mid + a * (x - mid) + b, bl) for p, x, bl in keys]
 
 
-def split_repeated_bars(notes, keys, fps, th, widths, junk, evidence, offset):
+def crosses_junk(start, end, center, junk):
+    return any(a <= end and start < b and x0 <= center < x1 for a, b, x0, x1 in junk)
+
+
+def reconnect_fragmented_bars(notes, lanes, fps, th, junk, evidence, offset):
+    """Reconnect notes only when light joins both edges across a short missing section."""
+    limit = max(1, round(.045 * fps))
+    phases = evidence.phases
+    repaired = []
+    for start, end, pitch in notes:
+        if repaired and repaired[-1][2] == pitch:
+            previous_start, previous_end, _ = repaired[-1]
+            center, width = lanes[pitch]
+            if 0 < start - previous_end <= limit and not crosses_junk(previous_end, start, center, junk):
+                first = max(previous_start, previous_end - 2)
+                last = min(end, start + 2)
+                if evidence.bridges(first + offset, last + offset, center, width,
+                                    (previous_end - first) * phases, (start - first) * phases, th):
+                    repaired[-1] = (previous_start, end, pitch)
+                    continue
+        repaired.append((start, end, pitch))
+    return repaired
+
+
+def split_repeated_bars(notes, lanes, fps, th, junk, evidence, offset):
     """Split a held candidate only when several source rows agree on a brief dark seam."""
-    by_pitch = {pitch: (center, widths[black]) for pitch, center, black in keys}
     phases = evidence.phases
     minimum = max(2, round(0.035 * fps))
     repaired = []
     for start, end, pitch in notes:
-        center, width = by_pitch[pitch]
+        center, width = lanes[pitch]
         cuts = []
         if end - start >= 2 * minimum:
             lane = evidence.lane(start + offset, end + offset, center, width)
             if lane is not None:
                 values, valid = lane
-                cuts = repeat_boundaries(values, valid, phases, th, minimum, start)
+                cuts = repeat_boundaries(values, valid, phases, th)
         last = start
-        for off, on in cuts:
+        for left, right in cuts:
+            off = start + round(left / phases - .5)
+            on = start + round(right / phases - .5)
             if off - last < minimum or end - on < minimum:
                 continue
-            if any(a <= on and off < b and x0 <= center < x1 for a, b, x0, x1 in junk):
+            if crosses_junk(off, on, center, junk) or evidence.bridges(
+                start + offset, end + offset, center, width, left, right, th,
+            ):
                 continue
             repaired.append((last, off, pitch))
             last = on
@@ -454,7 +511,7 @@ def split_repeated_bars(notes, keys, fps, th, widths, junk, evidence, offset):
     return repaired
 
 
-def repeat_boundaries(values, valid, phases, threshold, minimum, start):
+def repeat_boundaries(values, valid, phases, threshold):
     """Find dark subframe intervals surrounded by the bright body of the same bar."""
     if not valid.any():
         return []
@@ -471,10 +528,7 @@ def repeat_boundaries(values, valid, phases, threshold, minimum, start):
         after = bright[right:right + 2 * phases]
         if before.sum() < phases or after.sum() < phases or not (before[-2:].any() and after[:2].any()):
             continue
-        off = start + round(left / phases - .5)
-        on = start + round(right / phases - .5)
-        if off - start >= minimum:
-            cuts.append((off, on))
+        cuts.append((left, right))
     return cuts
 
 
@@ -557,8 +611,10 @@ def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress
     if evidence is not None and notes:
         if progress:
             progress('verify')
-        verified = split_repeated_bars(notes, keys, fps, th, width, junk, evidence, offset)
-        log(f'visual repeat check: {len(verified) - len(notes)} attacks recovered')
+        lanes = {pitch: (center, width[black]) for pitch, center, black in keys}
+        joined = reconnect_fragmented_bars(notes, lanes, fps, th, junk, evidence, offset)
+        verified = split_repeated_bars(joined, lanes, fps, th, junk, evidence, offset)
+        log(f'visual repeat check: {len(verified) - len(joined)} attacks recovered, {len(notes) - len(joined)} false cuts removed')
         notes = verified
     return sorted(notes)
 
