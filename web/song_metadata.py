@@ -49,7 +49,7 @@ def backfill_song_metadata(root):
     with database(root) as db:
         songs = db.execute("""
             SELECT id, title, kind, source, midi_path FROM jobs
-            WHERE state='ready' AND (kind != 'import' OR midi_path IS NULL)
+            WHERE state='ready' AND replaces IS NULL AND (kind != 'import' OR midi_path IS NULL)
         """).fetchall()
     for song in songs:
         midi = midi_file(root, song)

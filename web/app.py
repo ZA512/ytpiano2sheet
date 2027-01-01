@@ -215,7 +215,7 @@ def create_app(root=None, credentials=None):
                 SELECT j.*, COALESCE(u.opens, 0) AS opens, COALESCE(u.favorite, 0) AS favorite, l.level
                 FROM jobs AS j LEFT JOIN usage AS u ON u.job_id=j.id AND u.username=?
                 LEFT JOIN song_levels AS l ON l.job_id=j.id AND l.username=?
-                WHERE j.state='ready' ORDER BY j.created DESC, j.rowid DESC
+                WHERE j.state='ready' AND j.replaces IS NULL ORDER BY j.created DESC, j.rowid DESC
             """, (username, username)).fetchall()
             activity = defaultdict(list)
             for info in db.execute('SELECT job_id, username, opens FROM usage WHERE opens>0 ORDER BY opens DESC, username'):
@@ -234,9 +234,13 @@ def create_app(root=None, credentials=None):
     def recent_jobs():
         with database(root) as db:
             rows = db.execute("""
-                SELECT id, title, kind, source, state, error, warning, failed_stage, progress, youtube_retries,
+                SELECT id, COALESCE(replaces, id) AS song_id,
+                       title, kind, source, state, error, warning, failed_stage, progress, youtube_retries,
                        (SELECT available_at FROM youtube_schedule WHERE id=1) AS youtube_available_at
-                FROM jobs WHERE owner=? AND kind != 'import'
+                FROM jobs AS job WHERE owner=? AND kind != 'import' AND state != 'removed'
+                AND (replaces IS NULL OR state != 'ready' OR EXISTS (
+                    SELECT 1 FROM jobs WHERE id=job.replaces AND state='ready'
+                ))
                 AND (state NOT IN ('ready', 'failed') OR id IN (
                     SELECT id FROM jobs WHERE owner=? AND kind != 'import' AND state IN ('ready', 'failed')
                     ORDER BY created DESC, rowid DESC LIMIT ?
@@ -260,24 +264,33 @@ def create_app(root=None, credentials=None):
         return jsonify([{**job, 'label': translate('En pause' if job['wait'] else STATES[job['state']], g.language)}
                         for job in jobs])
 
-    def queue_youtube(sources, settings, redo, *, title=None):
+    def queue_youtube(sources, settings, redo, *, replaces=None, title=None):
         added = existing = pending = 0
         with database(root) as db:
             db.execute('BEGIN IMMEDIATE')
             for source in sources:
                 matches = db.execute("""
                     SELECT id, state, midi_path FROM jobs
-                    WHERE kind='youtube' AND source=? AND state != 'failed'
+                    WHERE kind='youtube' AND source=?
+                    AND (state IN ('queued', 'downloading', 'converting', 'publishing')
+                         OR (state='ready' AND replaces IS NULL))
+                    ORDER BY rowid DESC
                 """, (source,)).fetchall()
+                ready = [job for job in matches if job['state'] == 'ready']
+                available = next((job for job in ready if midi_file(root, job).is_file()), None)
+                if replaces is not None and not any(job['id'] == replaces for job in ready):
+                    abort(404)
                 if any(job['state'] != 'ready' for job in matches):
                     pending += 1
-                elif not redo and any(midi_file(root, job).is_file() for job in matches):
+                elif not redo and available is not None:
                     existing += 1
                 else:
+                    replacement = available or (ready[0] if ready else None)
+                    target = replaces or (replacement['id'] if replacement is not None else None)
                     db.execute("""
-                        INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
-                        VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?)
-                    """, (uuid4().hex, session['user'], source, title or f'Vidéo YouTube · {source}', *settings))
+                        INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band, replaces)
+                        VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (uuid4().hex, session['user'], source, title or f'Vidéo YouTube · {source}', *settings, target))
                     added += 1
         return added, existing, pending
 
@@ -366,12 +379,12 @@ def create_app(root=None, credentials=None):
         with database(root) as db:
             song = db.execute("""
                 SELECT source, title, keys, colors, lowest, anchor, keyboard_band FROM jobs
-                WHERE id=? AND state='ready' AND kind='youtube'
+                WHERE id=? AND state='ready' AND kind='youtube' AND replaces IS NULL
             """, (job_id,)).fetchone()
         if song is None:
             abort(404)
         settings = (song['keys'] or '61', song['colors'], song['lowest'], song['anchor'], song['keyboard_band'])
-        added, _, _ = queue_youtube([song['source']], settings, redo=True, title=song['title'])
+        added, _, _ = queue_youtube([song['source']], settings, redo=True, replaces=job_id, title=song['title'])
         if added:
             flash('Vidéo ajoutée à la file de conversion.', 'success')
         else:
@@ -380,10 +393,30 @@ def create_app(root=None, credentials=None):
 
     def find_song(job_id):
         with database(root) as db:
-            song = db.execute("SELECT * FROM jobs WHERE id=? AND state='ready'", (job_id,)).fetchone()
+            song = db.execute("""
+                SELECT * FROM jobs WHERE id=? AND state='ready' AND replaces IS NULL
+            """, (job_id,)).fetchone()
         if song is None or not midi_file(root, song).is_file():
             abort(404, 'Ce MIDI est introuvable.')
         return song
+
+    @app.post('/songs/<job_id>/delete')
+    def delete_song(job_id):
+        with database(root) as db:
+            db.execute('BEGIN IMMEDIATE')
+            pending = db.execute("""
+                SELECT 1 FROM jobs WHERE replaces=? AND state IN ('queued', 'downloading', 'converting', 'publishing')
+            """, (job_id,)).fetchone()
+            if pending:
+                flash('Attends la fin de la reconversion avant de supprimer ce morceau.', 'error')
+                return redirect(url_for('library', _anchor=f'song-{job_id}'), code=303)
+            removed = db.execute("""
+                UPDATE jobs SET state='removed' WHERE id=? AND state='ready' AND replaces IS NULL
+            """, (job_id,)).rowcount
+            if not removed:
+                abort(404)
+        flash('Morceau supprimé de la bibliothèque.', 'success')
+        return redirect(url_for('library'), code=303)
 
     def count_open(db, job_id, username):
         db.execute("""
@@ -395,7 +428,10 @@ def create_app(root=None, credentials=None):
     def practice(job_id):
         song = find_song(job_id)
         with database(root) as db:
-            catalog = db.execute("SELECT id, title FROM jobs WHERE state='ready' ORDER BY created DESC, rowid DESC").fetchall()
+            catalog = db.execute("""
+                SELECT id, title FROM jobs WHERE state='ready' AND replaces IS NULL
+                ORDER BY created DESC, rowid DESC
+            """).fetchall()
         return render_template('practice.html', song=song, catalog=catalog)
 
     @app.get('/songs/<job_id>/notes')
@@ -445,6 +481,8 @@ def create_app(root=None, credentials=None):
         if overrides:
             midi = mido.MidiFile(path)
             for change in overrides:
+                if not 0 <= change['track'] < len(midi.tracks):
+                    continue
                 track = midi.tracks[change['track']]
                 track[:] = [event for event in track if event.type != 'track_name']
                 if change['hand']:

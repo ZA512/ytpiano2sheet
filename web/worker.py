@@ -21,7 +21,7 @@ from web.backup import backup_library
 from web.job_progress import parse_progress
 from web.song_metadata import backfill_song_metadata, write_song_metadata
 from web.source import VIDEO_EXTENSIONS, youtube_watch_url
-from web.storage import data_directory, database, initialize, safe_title
+from web.storage import data_directory, database, initialize, midi_file, safe_title
 
 ROOT = Path(__file__).resolve().parents[1]
 VIDEO_ID = re.compile(r'[\w-]{11}', re.ASCII)
@@ -44,14 +44,12 @@ def defer_youtube(db, available_at):
     """, (available_at,))
 
 
-def update(root, job_id, state, *, error=None, warning=None, title=None, youtube_available_at=None):
+def update(root, job_id, state, *, error=None, title=None):
     with database(root) as db:
         db.execute("""
             UPDATE jobs SET failed_stage=CASE WHEN ?='failed' THEN state END,
-                state=?, error=?, warning=?, title=COALESCE(?, title), progress=NULL WHERE id=?
-        """, (state, state, error, warning, title, job_id))
-        if youtube_available_at is not None:
-            defer_youtube(db, youtube_available_at)
+                state=?, error=?, warning=NULL, title=COALESCE(?, title), progress=NULL WHERE id=?
+        """, (state, state, error, title, job_id))
 
 
 def record_progress(root, job_id, stage):
@@ -187,6 +185,33 @@ def acquire(root, video_id, *, progress=None):
         return video, title
 
 
+def publish(root, job, target, title, warning):
+    with database(root) as db:
+        db.execute('BEGIN IMMEDIATE')
+        previous_path = None
+        if job['replaces'] is not None:
+            song = db.execute("""
+                SELECT id, midi_path FROM jobs
+                WHERE id=? AND state='ready' AND replaces IS NULL
+            """, (job['replaces'],)).fetchone()
+            if song is None:
+                raise ConversionError('Ce MIDI est introuvable.')
+            previous_path = midi_file(root, song).relative_to(root / 'midi').as_posix()
+            # Switch the catalog row to the new files together. A reader holding
+            # the previous path can still finish using that version.
+            db.execute("""
+                UPDATE jobs SET midi_path=?, title=?, warning=?, keys=?, colors=?, lowest=?, anchor=?, keyboard_band=?
+                WHERE id=?
+            """, (target.name, title, warning, job['keys'], job['colors'], job['lowest'],
+                  job['anchor'], job['keyboard_band'], song['id']))
+        # Keep the previous path indexed so rebuilding this catalog won't import it.
+        db.execute("""
+            UPDATE jobs SET state='ready', midi_path=?, title=?, warning=?, progress=NULL WHERE id=?
+        """, (previous_path, title, warning, job['id']))
+        if job['kind'] == 'youtube':
+            defer_youtube(db, int(time.time()) + YOUTUBE_SUCCESS_DELAY)
+
+
 def convert(root, job):
     job_id = job['id']
     title = job['title']
@@ -221,10 +246,11 @@ def convert(root, job):
         write_song_metadata(target, title, video_id=job['source'] if job['kind'] == 'youtube' else None)
         if tracks.is_file():
             tracks.replace(target.with_suffix('.tracks.json'))
+        else:
+            target.with_suffix('.tracks.json').unlink(missing_ok=True)
         midi.replace(target)
     warning = 'Octave estimée. Vérifie le registre dans le MIDI.' if 'keyboard octave is uncertain' in output else None
-    youtube_available_at = int(time.time()) + YOUTUBE_SUCCESS_DELAY if job['kind'] == 'youtube' else None
-    update(root, job_id, 'ready', title=title, warning=warning, youtube_available_at=youtube_available_at)
+    publish(root, job, target, title, warning)
     if upload is not None:
         shutil.rmtree(upload.parent, ignore_errors=True)
 

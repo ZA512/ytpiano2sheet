@@ -113,6 +113,14 @@
                       </form>
                     {% endif %}
                     <button type="button" class="secondary" data-share hidden>{{ t('Partager le MIDI') }}</button>
+                    <details class="song-delete">
+                      <summary class="secondary">{{ t('Supprimer') }}</summary>
+                      <form method="post" action="{{ url_for('delete_song', job_id=song.id) }}">
+                        <input type="hidden" name="csrf" value="{{ csrf }}">
+                        <p class="hint">{{ t('Ce morceau sera retiré de la bibliothèque de toute la famille.') }}</p>
+                        <button type="submit" class="secondary">{{ t('Confirmer la suppression') }}</button>
+                      </form>
+                    </details>
                   </div>
                   <form class="song-level-form" method="post" action="{{ url_for('level', job_id=song.id) }}">
                     <input type="hidden" name="csrf" value="{{ csrf }}">

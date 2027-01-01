@@ -28,8 +28,8 @@
     {% endif %}
     {% else %}
       <div class="job-links">
-        <a class="quiet" href="{{ url_for('practice', job_id=job.id) }}">{{ t('Jouer') }}</a>
-        <a class="quiet" href="{{ url_for('library', _anchor='song-' + job.id) }}">{{ t('Voir dans la bibliothèque') }}</a>
+        <a class="quiet" href="{{ url_for('practice', job_id=job.song_id) }}">{{ t('Jouer') }}</a>
+        <a class="quiet" href="{{ url_for('library', _anchor='song-' + job.song_id) }}">{{ t('Voir dans la bibliothèque') }}</a>
       </div>
     {% endif %}
   </li>

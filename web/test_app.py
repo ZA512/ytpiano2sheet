@@ -495,9 +495,9 @@ class FamilyAppTest(unittest.TestCase):
         self.assertIn('Vidéo ajoutée à la file de conversion.', bob.get('/convert').text)
         with database(self.root) as db:
             versions = [tuple(row) for row in db.execute(
-                "SELECT owner, state, keys FROM jobs WHERE source='abcdefghijk' ORDER BY rowid"
+                "SELECT owner, state, keys, replaces FROM jobs WHERE source='abcdefghijk' ORDER BY rowid"
             )]
-        self.assertEqual(versions, [('alice', 'ready', '61'), ('bob', 'queued', '49')])
+        self.assertEqual(versions, [('alice', 'ready', '61', None), ('bob', 'queued', '49', 'existing')])
         self.assertTrue((self.root / 'midi' / 'existing.mid').is_file())
 
     def test_library_can_regenerate_youtube_with_the_previous_settings(self):
@@ -527,15 +527,102 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(self.post(bob, '/songs/restored/regenerate').status_code, 303)
         with database(self.root) as db:
             queued = [tuple(row) for row in db.execute("""
-                SELECT owner, source, title, keys, colors, lowest, anchor, keyboard_band FROM jobs
+                SELECT owner, source, title, keys, colors, lowest, anchor, keyboard_band, replaces FROM jobs
                 WHERE state='queued' ORDER BY rowid
             """)]
             self.assertEqual(db.execute("SELECT state FROM jobs WHERE id='song'").fetchone()[0], 'ready')
         self.assertEqual(queued, [
-            ('bob', 'abcdefghijk', 'Morceau', '49', 1, 'C2', 'C4@404', '30.5%:62%'),
-            ('bob', 'lmnopqrstuv', 'Morceau restauré', '61', 0, '', '', ''),
+            ('bob', 'abcdefghijk', 'Morceau', '49', 1, 'C2', 'C4@404', '30.5%:62%', 'song'),
+            ('bob', 'lmnopqrstuv', 'Morceau restauré', '61', 0, '', '', '', 'restored'),
         ])
         self.assertTrue((self.root / 'midi' / 'song.mid').is_file())
+
+    def test_regeneration_publishes_to_the_same_entry_only_after_success(self):
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state, midi_path)
+                VALUES ('song', 'alice', 'youtube', 'abcdefghijk', 'Étude', '61', 1, 'ready', 'recovered.mid')
+            """)
+            db.execute("INSERT INTO usage VALUES ('song', 'alice', 4, 1)")
+            db.execute("INSERT INTO song_levels VALUES ('song', 'alice', 'easy')")
+            db.execute("INSERT INTO practice_loops VALUES ('song', 'alice', 0, 1, 1)")
+            db.execute("INSERT INTO hand_choices VALUES ('song', 'alice', 2, 'left')")
+        original = self.root / 'midi' / 'recovered.mid'
+        mido.MidiFile().save(original)
+
+        self.post(bob, '/songs/song/regenerate')
+        self.post(alice, '/songs/song/delete')
+        self.assertIn('Attends la fin de la reconversion', alice.get('/').text)
+        with patch('web.worker.acquire', return_value=(Path('cached.mp4'), 'Étude')), \
+                patch('web.worker.run_command', return_value=(1, 'conversion failed')):
+            self.assertTrue(process_one(self.root))
+        self.assertEqual(bob.get('/jobs').get_json()[0]['state'], 'failed')
+        with self.post(bob, '/songs/song/file', share='1') as downloaded:
+            self.assertEqual(downloaded.data, original.read_bytes())
+
+        self.post(bob, '/convert', url='https://youtu.be/abcdefghijk', redo='1', keys='49')
+
+        def regenerate(command, timeout, *, progress):
+            folder = Path(command[command.index('-o') + 1])
+            midi = mido.MidiFile()
+            track = midi.add_track()
+            track.append(mido.Message('note_on', note=60))
+            track.append(mido.Message('note_off', note=60, time=960))
+            midi.save(folder / 'new.mid')
+            return 0, ''
+
+        with patch('web.worker.acquire', return_value=(Path('cached.mp4'), 'Étude')), \
+                patch('web.worker.run_command', side_effect=regenerate):
+            self.assertTrue(process_one(self.root))
+        with database(self.root) as db:
+            song = db.execute("SELECT id, owner, keys, midi_path FROM jobs WHERE id='song'").fetchone()
+            self.assertEqual(tuple(song)[:3], ('song', 'alice', '49'))
+            self.assertEqual(tuple(db.execute("SELECT opens, favorite FROM usage WHERE job_id='song'").fetchone()), (4, 1))
+            self.assertEqual(db.execute("SELECT midi_path FROM jobs WHERE replaces='song' AND state='ready'").fetchone()[0],
+                             'recovered.mid')
+        self.assertTrue(original.is_file())
+        with self.post(alice, '/songs/song/file', share='1') as downloaded:
+            self.assertEqual(downloaded.status_code, 200)
+            self.assertEqual(downloaded.data, (self.root / 'midi' / song['midi_path']).read_bytes())
+        self.assertEqual(alice.get('/songs/song/notes').get_json()['loop'], {'start': 0, 'end': 1, 'enabled': True})
+        self.assertIn('href="/songs/song/practice"', bob.get('/jobs', headers={'Accept': 'text/html'}).text)
+        with redirect_stdout(StringIO()):
+            rebuild_library(self.root)
+        library = alice.get('/').text
+        self.assertEqual(library.count('data-download-form'), 1)
+        self.assertIn('data-level="easy"', library)
+        self.assertIn('data-opens="4"', library)
+
+    def test_delete_removes_only_the_selected_duplicate_for_everyone(self):
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES ('older', 'alice', 'youtube', 'abcdefghijk', 'Étude', '61', 0, 'ready'),
+                       ('newer', 'alice', 'youtube', 'abcdefghijk', 'Étude', '61', 0, 'ready')
+            """)
+        for job_id in ('older', 'newer'):
+            mido.MidiFile().save(self.root / 'midi' / f'{job_id}.mid')
+        endpoint = '/songs/older/delete'
+        self.assertIn(f'action="{endpoint}"', alice.get('/').text)
+        self.assertEqual(self.app.test_client().post(endpoint).status_code, 302)
+        self.assertEqual(alice.post(endpoint).status_code, 400)
+        self.assertEqual(self.post(alice, endpoint).status_code, 303)
+        self.assertIn('Morceau supprimé de la bibliothèque.', alice.get('/').text)
+        self.assertEqual(bob.get('/songs/older/practice').status_code, 404)
+        self.assertEqual(bob.get('/songs/newer/practice').status_code, 200)
+        self.assertTrue((self.root / 'midi' / 'older.mid').is_file())
+        with redirect_stdout(StringIO()):
+            rebuild_library(self.root)
+        library = bob.get('/').text
+        self.assertEqual(library.count('data-download-form'), 1)
+        self.assertIn('id="song-newer"', library)
+        self.assertEqual([job['id'] for job in alice.get('/jobs').get_json()], ['newer'])
+        self.post(bob, '/convert', url='https://youtu.be/abcdefghijk')
+        self.assertIn('Ce MIDI est déjà dans la bibliothèque.', bob.get('/convert').text)
 
     def test_rebuild_uses_existing_files_and_skips_identical_and_indexed_midis(self):
         alphabet = self.root / 'midi'
@@ -740,20 +827,24 @@ class FamilyAppTest(unittest.TestCase):
             db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', '')
                              .replace('    youtube_retries INTEGER NOT NULL DEFAULT 0,\n', '')
                              .replace('    midi_path TEXT,\n', '')
+                             .replace('    replaces TEXT REFERENCES jobs(id),\n', '')
                              .replace('    expires_at INTEGER NOT NULL,\n    fetched INTEGER NOT NULL DEFAULT 0',
                                       '    expires_at INTEGER NOT NULL')
                              .replace("    keyboard_band TEXT NOT NULL DEFAULT '',\n", ''))
             db.execute("""
                 INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
-                VALUES ('song', 'alice', 'import', 'old', 'Ancien MIDI', '61', 0, 'ready')
+                VALUES ('song', 'alice', 'youtube', 'abcdefghijk', 'Ancien MIDI', '61', 0, 'ready'),
+                       ('redo', 'alice', 'youtube', 'abcdefghijk', 'Nouvelle version', '61', 0, 'queued')
             """)
         initialize(legacy)
         initialize(legacy)
         with database(legacy) as db:
             song = db.execute("""
                 SELECT title, state, progress, failed_stage, keyboard_band, youtube_retries, midi_path FROM jobs
+                WHERE id='song'
             """).fetchone()
             self.assertIn('fetched', {column['name'] for column in db.execute('PRAGMA table_info(midiano_links)')})
+            self.assertEqual(db.execute("SELECT replaces FROM jobs WHERE id='redo'").fetchone()[0], 'song')
         self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0, None))
 
     def test_youtube_failure_categories(self):

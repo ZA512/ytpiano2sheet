@@ -208,7 +208,11 @@ summary { color: var(--muted); font-size: .87rem; font-weight: 650; }
 .song-details[open] > summary { background: var(--soft); }
 .song-warning-dot { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--gold); top: 5px; right: 4px; }
 .song-detail-body { margin-block: 4px; padding: .65rem .8rem; background: var(--canvas); border-radius: 7px; }
-.song-detail-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.song-detail-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .45rem; }
+.song-delete > summary { width: fit-content; }
+.song-delete summary, .song-delete button { color: var(--danger); }
+.song-delete form { margin-top: .5rem; }
+.song-delete form .hint { margin-bottom: .35rem; }
 .song-detail-title { margin-bottom: .28rem; font-size: .9rem; font-weight: 650; overflow-wrap: anywhere; }
 .song-warning { margin-bottom: .25rem; color: var(--gold); font-size: .84rem; }
 .activity { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; font-size: .81rem; }

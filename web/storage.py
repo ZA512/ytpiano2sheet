@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     failed_stage TEXT,
     youtube_retries INTEGER NOT NULL DEFAULT 0,
     midi_path TEXT,
+    replaces TEXT REFERENCES jobs(id),
     created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, created);
@@ -119,6 +120,16 @@ def initialize(root):
             db.execute('ALTER TABLE jobs ADD COLUMN youtube_retries INTEGER NOT NULL DEFAULT 0')
         if 'midi_path' not in columns:
             db.execute('ALTER TABLE jobs ADD COLUMN midi_path TEXT')
+        if 'replaces' not in columns:
+            db.execute('ALTER TABLE jobs ADD COLUMN replaces TEXT REFERENCES jobs(id)')
+            db.execute("""
+                UPDATE jobs AS pending SET replaces=(
+                    SELECT id FROM jobs
+                    WHERE kind='youtube' AND source=pending.source AND state='ready'
+                    ORDER BY rowid DESC LIMIT 1
+                )
+                WHERE kind='youtube' AND state IN ('queued', 'downloading', 'converting', 'publishing')
+            """)
         link_columns = {column['name'] for column in db.execute('PRAGMA table_info(midiano_links)')}
         if 'fetched' not in link_columns:
             db.execute('ALTER TABLE midiano_links ADD COLUMN fetched INTEGER NOT NULL DEFAULT 0')

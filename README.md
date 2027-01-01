@@ -65,6 +65,8 @@ docker compose up -d --wait
 - **My conversions** shows the stages of active and failed jobs. Completed jobs show **Ready** with shortcuts to the player and library.
 - If the video shows two keyboards, set **Calibration settings → Keyboard band** to the strike line and the bottom edge of the keyboard to read. For example, `30.5%:62%` measures both positions from the top of the original frame.
 - Use **⋯** next to a song to check octave warnings, assign each color track to a hand or share the MIDI on devices that support file sharing. Hand assignments affect the MIDI opened or downloaded by the account that saved them.
+- **⋯ → Regenerate MIDI** replaces the MIDI for a YouTube song when conversion succeeds. The song keeps its existing library entry and members' settings. The **Regenerate existing MIDI files** option does the same for YouTube links entered in the conversion form.
+- **⋯ → Delete** removes the selected song from the shared library after confirmation. The file stays in the data directory for recovery.
 - The library suggests a difficulty from cues such as **Easy Piano** and **Intermediate** in the title. Titles without a clear cue show no level. Use **⋯ → Your level** to set or clear your own level, and the **Level** filter to find pieces that suit you.
 - The **Play** icon opens the built-in piano player directly from the library.
 - The **M** icon opens the selected MIDI in Midiano using a single-use link that expires after two minutes. If Midiano stays on **Song Library**, use the library’s download icon and choose the file with **File** in Midiano. [Midiano file and URL support](https://midiano.com/settings/)
