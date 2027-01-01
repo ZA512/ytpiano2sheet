@@ -260,7 +260,7 @@ def create_app(root=None, credentials=None):
         return jsonify([{**job, 'label': translate('En pause' if job['wait'] else STATES[job['state']], g.language)}
                         for job in jobs])
 
-    def queue_youtube(sources, settings, redo):
+    def queue_youtube(sources, settings, redo, *, title=None):
         added = existing = pending = 0
         with database(root) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -277,7 +277,7 @@ def create_app(root=None, credentials=None):
                     db.execute("""
                         INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
                         VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?)
-                    """, (uuid4().hex, session['user'], source, f'Vidéo YouTube · {source}', *settings))
+                    """, (uuid4().hex, session['user'], source, title or f'Vidéo YouTube · {source}', *settings))
                     added += 1
         return added, existing, pending
 
@@ -359,6 +359,23 @@ def create_app(root=None, credentials=None):
                 message = ('Cette vidéo est déjà dans la file de conversion.' if pending == 1
                            else '{count} vidéos sont déjà dans la file de conversion.')
                 flash(translate(message, g.language, count=pending))
+        return redirect(url_for('conversion'), code=303)
+
+    @app.post('/songs/<job_id>/regenerate')
+    def regenerate_song(job_id):
+        with database(root) as db:
+            song = db.execute("""
+                SELECT source, title, keys, colors, lowest, anchor, keyboard_band FROM jobs
+                WHERE id=? AND state='ready' AND kind='youtube'
+            """, (job_id,)).fetchone()
+        if song is None:
+            abort(404)
+        settings = (song['keys'] or '61', song['colors'], song['lowest'], song['anchor'], song['keyboard_band'])
+        added, _, _ = queue_youtube([song['source']], settings, redo=True, title=song['title'])
+        if added:
+            flash('Vidéo ajoutée à la file de conversion.', 'success')
+        else:
+            flash('Cette vidéo est déjà dans la file de conversion.')
         return redirect(url_for('conversion'), code=303)
 
     def find_song(job_id):

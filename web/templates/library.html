@@ -105,7 +105,15 @@
                   <ul class="activity" data-activity {% if not actions %}hidden{% endif %}>
                     {% for action in actions %}<li data-activity-user="{{ action.username }}">{{ action.username }} <span>{{ action.opens }}</span></li>{% endfor %}
                   </ul>
-                  <button type="button" class="secondary" data-share hidden>{{ t('Partager le MIDI') }}</button>
+                  <div class="song-detail-actions">
+                    {% if song.kind == 'youtube' %}
+                      <form method="post" action="{{ url_for('regenerate_song', job_id=song.id) }}">
+                        <input type="hidden" name="csrf" value="{{ csrf }}">
+                        <button class="secondary" type="submit">{{ t('Refaire le MIDI') }}</button>
+                      </form>
+                    {% endif %}
+                    <button type="button" class="secondary" data-share hidden>{{ t('Partager le MIDI') }}</button>
+                  </div>
                   <form class="song-level-form" method="post" action="{{ url_for('level', job_id=song.id) }}">
                     <input type="hidden" name="csrf" value="{{ csrf }}">
                     <label>{{ t('Ton niveau') }}

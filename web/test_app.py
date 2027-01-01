@@ -500,6 +500,43 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(versions, [('alice', 'ready', '61'), ('bob', 'queued', '49')])
         self.assertTrue((self.root / 'midi' / 'existing.mid').is_file())
 
+    def test_library_can_regenerate_youtube_with_the_previous_settings(self):
+        alice = self.sign_in('alice')
+        bob = self.sign_in('bob')
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band, state)
+                VALUES ('song', 'alice', 'youtube', 'abcdefghijk', 'Morceau', '49', 1, 'C2', 'C4@404', '30.5%:62%', 'ready'),
+                       ('restored', 'import', 'youtube', 'lmnopqrstuv', 'Morceau restauré', '', 0, '', '', '', 'ready'),
+                       ('manual', 'alice', 'import', 'hash', 'MIDI importé', '', 0, '', '', '', 'ready')
+            """)
+        for song_id in ('song', 'restored', 'manual'):
+            mido.MidiFile().save(self.root / 'midi' / f'{song_id}.mid')
+        library = alice.get('/').text
+        self.assertIn('action="/songs/song/regenerate"', library)
+        self.assertNotIn('action="/songs/manual/regenerate"', library)
+        self.assertEqual(self.app.test_client().post('/songs/song/regenerate').status_code, 302)
+        self.assertEqual(bob.post('/songs/song/regenerate').status_code, 400)
+        self.assertEqual(self.post(bob, '/songs/manual/regenerate').status_code, 404)
+
+        result = self.post(bob, '/songs/song/regenerate')
+        self.assertEqual((result.status_code, result.location), (303, '/convert'))
+        self.assertIn('Vidéo ajoutée à la file de conversion.', bob.get('/convert').text)
+        self.post(alice, '/songs/song/regenerate')
+        self.assertIn('Cette vidéo est déjà dans la file de conversion.', alice.get('/convert').text)
+        self.assertEqual(self.post(bob, '/songs/restored/regenerate').status_code, 303)
+        with database(self.root) as db:
+            queued = [tuple(row) for row in db.execute("""
+                SELECT owner, source, title, keys, colors, lowest, anchor, keyboard_band FROM jobs
+                WHERE state='queued' ORDER BY rowid
+            """)]
+            self.assertEqual(db.execute("SELECT state FROM jobs WHERE id='song'").fetchone()[0], 'ready')
+        self.assertEqual(queued, [
+            ('bob', 'abcdefghijk', 'Morceau', '49', 1, 'C2', 'C4@404', '30.5%:62%'),
+            ('bob', 'lmnopqrstuv', 'Morceau restauré', '61', 0, '', '', ''),
+        ])
+        self.assertTrue((self.root / 'midi' / 'song.mid').is_file())
+
     def test_rebuild_uses_existing_files_and_skips_identical_and_indexed_midis(self):
         alphabet = self.root / 'midi'
         original = alphabet / 'already-indexed.mid'

@@ -122,6 +122,7 @@ ENGLISH = {
     'Source de la vidéo': 'Video source',
     'Liens YouTube': 'YouTube links',
     'Refaire les MIDI déjà présents': 'Regenerate existing MIDI files',
+    'Refaire le MIDI': 'Regenerate MIDI',
     'Ce MIDI est déjà dans la bibliothèque.': 'This MIDI is already in the library.',
     '{count} vidéos ont déjà un MIDI dans la bibliothèque.': '{count} videos already have a MIDI in the library.',
     'Cette vidéo est déjà dans la file de conversion.': 'This video is already in the conversion queue.',

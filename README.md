@@ -59,6 +59,7 @@ docker compose up -d --wait
 
 - **Convert** accepts up to 100 YouTube links, one per line, or a video upload of up to 512 MiB. A list uses the same keyboard and calibration settings for all its videos.
 - The app checks each YouTube video ID against the shared library and queue before contacting YouTube. Existing MIDI files and pending videos are skipped. Select **Regenerate existing MIDI files** to create a new conversion while keeping the previous MIDI. The worker reuses the cached video if it is still available.
+- For a YouTube song already in the library, use **⋯ → Regenerate MIDI** to start a new conversion with that version's settings. The previous MIDI stays available.
 - The worker processes YouTube links in order and waits two minutes after a successful conversion before starting the next one. After HTTP 403, it retries the same video after 5 minutes, then 10, 20 and so on. The queue and its deadlines stay in SQLite, so you can close the page and return to **My conversions** to see the progress and time remaining. Video uploads can still run when YouTube downloads are paused.
 - Other download errors appear in **My conversions**. Check `docker compose logs --tail=50 worker` for the downloader's diagnostics, or use the upload form with a video file you have permission to use.
 - **My conversions** shows the stages of active and failed jobs. Completed jobs show **Ready** with shortcuts to the player and library.
