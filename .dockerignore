@@ -3,6 +3,7 @@
 !LICENSE
 !ytpiano2sheet.py
 !color_tracks.py
+!audio_check.py
 !web/
 !web/**
 web/**/__pycache__/
