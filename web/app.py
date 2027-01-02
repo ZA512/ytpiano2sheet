@@ -235,13 +235,15 @@ def create_app(root=None, credentials=None):
         return render_template('library.html', songs=songs, activity=activity, tracks=tracks,
                                levels=LEVELS, title_level=title_level,
                                verification={song['id']: verification(midi_file(root, song)) for song in songs},
+                               video_extensions=sorted(VIDEO_EXTENSIONS),
                                job_message=partial(translate_job_message, language=g.language))
 
     def recent_jobs():
         with database(root) as db:
             rows = db.execute("""
                 SELECT id, COALESCE(replaces, id) AS song_id,
-                       title, kind, source, state, error, warning, failed_stage, progress, youtube_retries,
+                       title, CASE WHEN video_path IS NOT NULL THEN 'upload' ELSE kind END AS kind,
+                       source, state, error, warning, failed_stage, progress, youtube_retries,
                        (SELECT available_at FROM youtube_schedule WHERE id=1) AS youtube_available_at
                 FROM jobs AS job WHERE owner=? AND kind != 'import' AND state != 'removed'
                 AND (replaces IS NULL OR state != 'ready' OR EXISTS (
@@ -270,13 +272,13 @@ def create_app(root=None, credentials=None):
         return jsonify([{**job, 'label': translate('En pause' if job['wait'] else STATES[job['state']], g.language)}
                         for job in jobs])
 
-    def queue_youtube(sources, settings, redo, *, replaces=None, title=None):
+    def queue_youtube(sources, settings, redo, *, replaces=None, title=None, video_path=None):
         added = existing = pending = 0
         with database(root) as db:
             db.execute('BEGIN IMMEDIATE')
             for source in sources:
                 matches = db.execute("""
-                    SELECT id, state, midi_path FROM jobs
+                    SELECT id, state, midi_path, title, video_path FROM jobs
                     WHERE kind='youtube' AND source=?
                     AND (state IN ('queued', 'downloading', 'converting', 'publishing')
                          OR (state='ready' AND replaces IS NULL))
@@ -284,21 +286,38 @@ def create_app(root=None, credentials=None):
                 """, (source,)).fetchall()
                 ready = [job for job in matches if job['state'] == 'ready']
                 available = next((job for job in ready if midi_file(root, job).is_file()), None)
-                if replaces is not None and not any(job['id'] == replaces for job in ready):
+                requested = next((job for job in ready if job['id'] == replaces), None)
+                if replaces is not None and requested is None:
                     abort(404)
                 if any(job['state'] != 'ready' for job in matches):
                     pending += 1
                 elif not redo and available is not None:
                     existing += 1
                 else:
-                    replacement = available or (ready[0] if ready else None)
-                    target = replaces or (replacement['id'] if replacement is not None else None)
+                    replacement = requested or available or (ready[0] if ready else None)
+                    target = replacement['id'] if replacement is not None else None
+                    source_video = video_path or (replacement['video_path'] if replacement is not None else None)
+                    job_title = title or (replacement['title'] if source_video and replacement is not None
+                                          else f'Vidéo YouTube · {source}')
                     db.execute("""
-                        INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band, replaces)
-                        VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (uuid4().hex, session['user'], source, title or f'Vidéo YouTube · {source}', *settings, target))
+                        INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band,
+                                         replaces, video_path)
+                        VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (uuid4().hex, session['user'], source, job_title, *settings, target, source_video))
                     added += 1
         return added, existing, pending
+
+    def save_upload(upload, folder):
+        original = Path(upload.filename.replace(chr(92), '/')).name
+        extension = Path(original).suffix.lower()
+        if extension not in VIDEO_EXTENSIONS:
+            raise ValueError('Format vidéo non pris en charge.')
+        source = 'video' + extension
+        folder.mkdir()
+        upload.save(folder / source)
+        if (folder / source).stat().st_size == 0:
+            raise ValueError('Le fichier vidéo est vide.')
+        return source, safe_title(Path(original).stem)
 
     @app.post('/convert')
     def submit_job():
@@ -337,17 +356,8 @@ def create_app(root=None, credentials=None):
                 added, existing, pending = queue_youtube(youtube_ids(link), settings, request.form.get('redo') == '1')
             else:
                 job_id = uuid4().hex
-                original = Path(filename.replace(chr(92), '/')).name
-                extension = Path(original).suffix.lower()
-                if extension not in VIDEO_EXTENSIONS:
-                    raise ValueError('Format vidéo non pris en charge.')
-                source = 'video' + extension
-                title = safe_title(Path(original).stem)
                 folder = root / 'uploads' / job_id
-                folder.mkdir()
-                upload.save(folder / source)
-                if (folder / source).stat().st_size == 0:
-                    raise ValueError('Le fichier vidéo est vide.')
+                source, title = save_upload(upload, folder)
                 with database(root) as db:
                     db.execute("""
                         INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band)
@@ -390,7 +400,27 @@ def create_app(root=None, credentials=None):
         if song is None:
             abort(404)
         settings = (song['keys'] or '61', song['colors'], song['lowest'], song['anchor'], song['keyboard_band'])
-        added, _, _ = queue_youtube([song['source']], settings, redo=True, replaces=job_id, title=song['title'])
+        upload = request.files.get('video')
+        if request.form.get('replace_video') == '1' and not (upload and upload.filename):
+            flash('Choisis un fichier vidéo.', 'error')
+            return redirect(url_for('library', _anchor=f'song-{job_id}'), code=303)
+        folder = None
+        added = 0
+        try:
+            video_path = None
+            if upload and upload.filename:
+                token = uuid4().hex
+                folder = root / 'uploads' / token
+                source, _ = save_upload(upload, folder)
+                video_path = f'{token}/{source}'
+            added, _, _ = queue_youtube([song['source']], settings, redo=True, replaces=job_id,
+                                        title=song['title'], video_path=video_path)
+        except ValueError as err:
+            flash(str(err), 'error')
+            return redirect(url_for('library', _anchor=f'song-{job_id}'), code=303)
+        finally:
+            if folder is not None and not added:
+                shutil.rmtree(folder, ignore_errors=True)
         if added:
             flash('Vidéo ajoutée à la file de conversion.', 'success')
         else:

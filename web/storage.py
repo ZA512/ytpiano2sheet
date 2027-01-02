@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     failed_stage TEXT,
     youtube_retries INTEGER NOT NULL DEFAULT 0,
     midi_path TEXT,
+    video_path TEXT,
     replaces TEXT REFERENCES jobs(id),
     created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -120,6 +121,8 @@ def initialize(root):
             db.execute('ALTER TABLE jobs ADD COLUMN youtube_retries INTEGER NOT NULL DEFAULT 0')
         if 'midi_path' not in columns:
             db.execute('ALTER TABLE jobs ADD COLUMN midi_path TEXT')
+        if 'video_path' not in columns:
+            db.execute('ALTER TABLE jobs ADD COLUMN video_path TEXT')
         if 'replaces' not in columns:
             db.execute('ALTER TABLE jobs ADD COLUMN replaces TEXT REFERENCES jobs(id)')
             db.execute("""

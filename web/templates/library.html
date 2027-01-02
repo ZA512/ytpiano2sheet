@@ -103,6 +103,17 @@
                   {% if warning %}<p class="song-warning">{{ warning }}</p>{% endif %}
                   {% set report = verification[song.id] %}
                   {% if report.revision %}<p class="hint">{{ t('Version MIDI {revision}', revision=report.revision) }}</p>{% endif %}
+                  {% if report.video_width and report.video_height %}
+                    {% set source_labels = {'upload': 'Vidéo envoyée', 'youtube_cache': 'Copie YouTube en cache',
+                                            'youtube_download': 'Vidéo téléchargée depuis YouTube'} %}
+                    <p class="hint">
+                      {{ t(source_labels[report.video_origin]) }} ·
+                      {{ t('{width} × {height} · {fps} images/s', width=report.video_width, height=report.video_height,
+                           fps=report.video_fps|int if report.video_fps == report.video_fps|int else report.video_fps) }}
+                      {% if report.video_audio is sameas true %} · {{ t('Avec son') }}
+                      {% elif report.video_audio is sameas false %} · {{ t('Sans son') }}{% endif %}
+                    </p>
+                  {% endif %}
                   {% if report.visual_merged is defined %}
                     <p class="hint">{{ t('Coupures recollées à l’image · {count}', count=report.visual_merged) }}</p>
                   {% endif %}
@@ -128,6 +139,17 @@
                         <input type="hidden" name="csrf" value="{{ csrf }}">
                         <button class="secondary" type="submit">{{ t('Refaire le MIDI') }}</button>
                       </form>
+                      <details class="song-source">
+                        <summary class="secondary">{{ t('Refaire avec un fichier vidéo') }}</summary>
+                        <form method="post" action="{{ url_for('regenerate_song', job_id=song.id) }}" enctype="multipart/form-data">
+                          <input type="hidden" name="csrf" value="{{ csrf }}">
+                          <input type="hidden" name="replace_video" value="1">
+                          <label>{{ t('Fichier vidéo') }}
+                            <input type="file" name="video" accept="{{ video_extensions | join(',') }}" required>
+                          </label>
+                          <button class="secondary" type="submit">{{ t('Utiliser cette vidéo') }}</button>
+                        </form>
+                      </details>
                     {% endif %}
                     <button type="button" class="secondary" data-share hidden>{{ t('Partager le MIDI') }}</button>
                     <details class="song-delete">

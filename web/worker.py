@@ -153,7 +153,7 @@ def acquire(root, video_id, *, progress=None):
             filename = entry['file']
             cached = folder / filename
             if re.fullmatch(r'video\.[a-z0-9]+', filename) and cached.suffix in VIDEO_EXTENSIONS and cached.is_file() and cached.stat().st_size:
-                return cached, entry['title']
+                return cached, entry['title'], 'youtube_cache'
         except (ValueError, KeyError, TypeError):
             pass
 
@@ -182,7 +182,18 @@ def acquire(root, video_id, *, progress=None):
         entry = temp / 'complete.json'
         entry.write_text(json.dumps({'title': title, 'file': video.name}), encoding='utf-8')
         entry.replace(marker)
-        return video, title
+        return video, title, 'youtube_download'
+
+
+def has_audio(video):
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=index',
+             '-of', 'csv=p=0', str(video)], capture_output=True, timeout=15, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return bool(result.stdout.strip())
 
 
 def publish(root, job, target, title, warning):
@@ -200,29 +211,34 @@ def publish(root, job, target, title, warning):
             # Switch the catalog row to the new files together. A reader holding
             # the previous path can still finish using that version.
             db.execute("""
-                UPDATE jobs SET midi_path=?, title=?, warning=?, keys=?, colors=?, lowest=?, anchor=?, keyboard_band=?
+                UPDATE jobs SET midi_path=?, title=?, warning=?, keys=?, colors=?, lowest=?, anchor=?, keyboard_band=?,
+                                video_path=?
                 WHERE id=?
             """, (target.name, title, warning, job['keys'], job['colors'], job['lowest'],
-                  job['anchor'], job['keyboard_band'], song['id']))
+                  job['anchor'], job['keyboard_band'], job['video_path'], song['id']))
         # Keep the previous path indexed so rebuilding this catalog won't import it.
         db.execute("""
             UPDATE jobs SET state='ready', midi_path=?, title=?, warning=?, progress=NULL WHERE id=?
         """, (previous_path, title, warning, job['id']))
-        if job['kind'] == 'youtube':
+        if job['kind'] == 'youtube' and job['video_path'] is None:
             defer_youtube(db, int(time.time()) + YOUTUBE_SUCCESS_DELAY)
 
 
 def convert(root, job):
     job_id = job['id']
     title = job['title']
-    upload = None
-    if job['kind'] == 'youtube':
-        video, title = acquire(root, job['source'], progress=record_progress(root, job_id, 'downloading'))
+    temporary_upload = None
+    if job['video_path'] is not None:
+        video = root / 'uploads' / job['video_path']
+        origin = 'upload'
+    elif job['kind'] == 'youtube':
+        video, title, origin = acquire(root, job['source'], progress=record_progress(root, job_id, 'downloading'))
     else:
-        upload = root / 'uploads' / job_id / job['source']
-        video = upload
-        if not video.is_file():
-            raise ConversionError('Le fichier vidéo envoyé est introuvable.')
+        temporary_upload = root / 'uploads' / job_id / job['source']
+        video = temporary_upload
+        origin = 'upload'
+    if origin == 'upload' and not video.is_file():
+        raise ConversionError('Le fichier vidéo envoyé est introuvable.')
     update(root, job_id, 'converting', title=title)
     with tempfile.TemporaryDirectory(dir=root / 'work') as path:
         report_path = Path(path) / 'verification.json'
@@ -244,7 +260,7 @@ def convert(root, job):
         tracks = midi.with_suffix('.tracks.json')
         target = root / 'midi' / f'{job_id}.mid'
         report = json.loads(report_path.read_text(encoding='utf-8')) if report_path.is_file() else {}
-        report['revision'] = job_id[:8]
+        report.update(revision=job_id[:8], video_origin=origin, video_audio=has_audio(video))
         update(root, job_id, 'publishing', title=title)
         write_song_metadata(target, title, video_id=job['source'] if job['kind'] == 'youtube' else None,
                             verification=report)
@@ -255,19 +271,20 @@ def convert(root, job):
         midi.replace(target)
     warning = 'Octave estimée. Vérifie le registre dans le MIDI.' if 'keyboard octave is uncertain' in output else None
     publish(root, job, target, title, warning)
-    if upload is not None:
-        shutil.rmtree(upload.parent, ignore_errors=True)
+    if temporary_upload is not None:
+        shutil.rmtree(temporary_upload.parent, ignore_errors=True)
 
 
 def process_one(root):
     with database(root) as db:
         job = db.execute("""
-            UPDATE jobs SET state=CASE WHEN kind='youtube' THEN 'downloading' ELSE 'converting' END,
+            UPDATE jobs SET state=CASE WHEN kind='youtube' AND video_path IS NULL THEN 'downloading' ELSE 'converting' END,
                 error=NULL, warning=NULL, failed_stage=NULL, progress=NULL
             WHERE id=(
                 SELECT id FROM jobs
                 WHERE state='queued' AND (
-                    kind != 'youtube' OR COALESCE((SELECT available_at FROM youtube_schedule WHERE id=1), 0) <= ?
+                    kind != 'youtube' OR video_path IS NOT NULL
+                    OR COALESCE((SELECT available_at FROM youtube_schedule WHERE id=1), 0) <= ?
                 )
                 ORDER BY rowid LIMIT 1
             )

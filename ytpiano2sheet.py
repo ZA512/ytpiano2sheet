@@ -1000,7 +1000,8 @@ def main():
         keyboard_review(diagnostic, keys, top, os.path.join(destination, 'keyboard-after-fit.png'))
     if progress:
         progress('detect')
-    report = {'audio_state': 'disabled'}
+    report = {'audio_state': 'disabled', 'video_width': still.shape[1], 'video_height': still.shape[0],
+              'video_fps': round(fps, 3)}
     weak_seams = None if a.no_audio_check else {}
     frames = bars_to_notes(roll, keys, fps, a.threshold, evidence=evidence, offset=cut,
                           progress=progress, report=report, weak_seams=weak_seams)

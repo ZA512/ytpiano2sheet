@@ -257,6 +257,10 @@ class FamilyAppTest(unittest.TestCase):
         self.assertEqual(details['title'], 'Étude familiale')
         self.assertEqual(details['verification']['revision'], job_id[:8])
         self.assertIn('visual_merged', details['verification'])
+        self.assertEqual(details['verification']['video_width'], W)
+        self.assertEqual(details['verification']['video_height'], H)
+        self.assertEqual(details['verification']['video_fps'], FPS)
+        self.assertFalse(details['verification']['video_audio'])
         midi = mido.MidiFile(self.root / 'midi' / f'{job_id}.mid')
         expected = Counter(p for _, _, p in fold([(start, start + duration, pitch) for start, duration, pitch in NOTES], 36, 96))
         actual = Counter(event.note for track in midi.tracks for event in track if event.type == 'note_on' and event.velocity)
@@ -302,9 +306,10 @@ class FamilyAppTest(unittest.TestCase):
             return 0, ''
 
         with patch('web.worker.run_command', side_effect=download) as run:
-            video, title = acquire(self.root, video_id)
+            video, title, origin = acquire(self.root, video_id)
             self.assertEqual(title, 'Titre original')
-            self.assertEqual(acquire(self.root, video_id), (video, title))
+            self.assertEqual(origin, 'youtube_download')
+            self.assertEqual(acquire(self.root, video_id), (video, title, 'youtube_cache'))
             self.assertEqual(run.call_count, 1)
         with database(self.root) as db:
             queued = db.execute("SELECT kind, source, state FROM jobs").fetchone()
@@ -563,7 +568,7 @@ class FamilyAppTest(unittest.TestCase):
         self.post(bob, '/songs/song/regenerate')
         self.post(alice, '/songs/song/delete')
         self.assertIn('Attends la fin de la reconversion', alice.get('/').text)
-        with patch('web.worker.acquire', return_value=(Path('cached.mp4'), 'Étude')), \
+        with patch('web.worker.acquire', return_value=(Path('cached.mp4'), 'Étude', 'youtube_cache')), \
                 patch('web.worker.run_command', return_value=(1, 'conversion failed')):
             self.assertTrue(process_one(self.root))
         self.assertEqual(bob.get('/jobs').get_json()[0]['state'], 'failed')
@@ -584,7 +589,7 @@ class FamilyAppTest(unittest.TestCase):
             report.write_text('{"visual_merged": 1, "audio_state": "no_audio"}', encoding='utf-8')
             return 0, ''
 
-        with patch('web.worker.acquire', return_value=(Path('cached.mp4'), 'Étude')), \
+        with patch('web.worker.acquire', return_value=(Path('cached.mp4'), 'Étude', 'youtube_cache')), \
                 patch('web.worker.run_command', side_effect=regenerate):
             self.assertTrue(process_one(self.root))
         with database(self.root) as db:
@@ -615,6 +620,50 @@ class FamilyAppTest(unittest.TestCase):
         self.assertIn('data-opens="4"', library)
         self.assertIn(f'Version MIDI {revision}', library)
         self.assertIn('aucune bande-son exploitable', library)
+
+    def test_regeneration_can_replace_and_reuse_a_local_source(self):
+        alice = self.sign_in('alice')
+        with database(self.root) as db:
+            db.execute("""
+                INSERT INTO jobs(id, owner, kind, source, title, keys, colors, state)
+                VALUES ('song', 'alice', 'youtube', 'abcdefghijk', 'Étude', '61', 1, 'ready')
+            """)
+            db.execute('INSERT INTO youtube_schedule VALUES (1, ?)', (int(time.time()) + 600,))
+        mido.MidiFile().save(self.root / 'midi' / 'song.mid')
+        endpoint = '/songs/song/regenerate'
+        page = alice.get('/').text
+        self.assertIn('Refaire avec un fichier vidéo', page)
+        self.assertEqual(self.post(alice, endpoint, replace_video='1',
+                                   video=(BytesIO(b'video with sound'), 'higher resolution.mp4')).status_code, 303)
+        self.assertEqual(alice.get('/jobs').get_json()[0]['steps'][0]['label'], 'Envoi du fichier')
+        sources = []
+
+        def regenerate(command, timeout, *, progress):
+            source = Path(command[2])
+            self.assertEqual(source.read_bytes(), b'video with sound')
+            sources.append(source)
+            output = Path(command[command.index('-o') + 1])
+            mido.MidiFile().save(output / 'new.mid')
+            report = Path(command[command.index('--verification-report') + 1])
+            report.write_text('{"video_width": 1280, "video_height": 720, "video_fps": 30}', encoding='utf-8')
+            return 0, ''
+
+        with patch('web.worker.acquire') as youtube, patch('web.worker.has_audio', return_value=True), \
+                patch('web.worker.run_command', side_effect=regenerate):
+            self.assertTrue(process_one(self.root))
+            self.assertEqual(self.post(alice, endpoint).status_code, 303)
+            self.assertTrue(process_one(self.root))
+            youtube.assert_not_called()
+        self.assertEqual(len(sources), 2)
+        self.assertEqual(sources[0], sources[1])
+        self.assertTrue(sources[0].is_file())
+        with database(self.root) as db:
+            song = db.execute("SELECT kind, source, title, video_path FROM jobs WHERE id='song'").fetchone()
+        self.assertEqual(tuple(song)[:3], ('youtube', 'abcdefghijk', 'Étude'))
+        self.assertEqual(self.root / 'uploads' / song['video_path'], sources[0])
+        self.assertIn('Vidéo envoyée ·', alice.get('/').text)
+        self.assertIn('1280 × 720 · 30 images/s', alice.get('/').text)
+        self.assertIn('Avec son', alice.get('/').text)
 
     def test_delete_removes_only_the_selected_duplicate_for_everyone(self):
         alice = self.sign_in('alice')
@@ -848,6 +897,7 @@ class FamilyAppTest(unittest.TestCase):
             db.executescript(SCHEMA.replace('    progress TEXT,\n    failed_stage TEXT,\n', '')
                              .replace('    youtube_retries INTEGER NOT NULL DEFAULT 0,\n', '')
                              .replace('    midi_path TEXT,\n', '')
+                             .replace('    video_path TEXT,\n', '')
                              .replace('    replaces TEXT REFERENCES jobs(id),\n', '')
                              .replace('    expires_at INTEGER NOT NULL,\n    fetched INTEGER NOT NULL DEFAULT 0',
                                       '    expires_at INTEGER NOT NULL')
@@ -861,12 +911,12 @@ class FamilyAppTest(unittest.TestCase):
         initialize(legacy)
         with database(legacy) as db:
             song = db.execute("""
-                SELECT title, state, progress, failed_stage, keyboard_band, youtube_retries, midi_path FROM jobs
+                SELECT title, state, progress, failed_stage, keyboard_band, youtube_retries, midi_path, video_path FROM jobs
                 WHERE id='song'
             """).fetchone()
             self.assertIn('fetched', {column['name'] for column in db.execute('PRAGMA table_info(midiano_links)')})
             self.assertEqual(db.execute("SELECT replaces FROM jobs WHERE id='redo'").fetchone()[0], 'song')
-        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0, None))
+        self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0, None, None))
 
     def test_youtube_failure_categories(self):
         cases = (

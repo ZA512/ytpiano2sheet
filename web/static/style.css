@@ -209,6 +209,9 @@ summary { color: var(--muted); font-size: .87rem; font-weight: 650; }
 .song-warning-dot { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--gold); top: 5px; right: 4px; }
 .song-detail-body { margin-block: 4px; padding: .65rem .8rem; background: var(--canvas); border-radius: 7px; }
 .song-detail-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .45rem; }
+.song-source > summary { width: fit-content; }
+.song-source form { display: grid; gap: .5rem; margin-top: .5rem; }
+.song-source button { justify-self: start; }
 .song-delete > summary { width: fit-content; }
 .song-delete summary, .song-delete button { color: var(--danger); }
 .song-delete form { margin-top: .5rem; }
