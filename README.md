@@ -92,6 +92,7 @@ For local builds on Linux, set `APP_UID` and `APP_GID` before building if your a
 ### Practice with the built-in player
 
 - Choose **Listen** to hear the song, or a practice mode to wait for the notes you play. The player advances when all notes of the expected chord are held. In single-hand mode it plays the other hand. Use **⋯** in the library to change track assignments for your account.
+- The player defaults to **Grand Piano**, built from locally served Salamander Grand Piano recordings. Choose **Player settings → Instrument** to switch sounds. [Sample attribution](web/static/grand-piano/ATTRIBUTION.md)
 - Use the slider for a rough position, then turn the mouse wheel over the slider or the piano roll to move by **0.10 s** per step. Hold **Shift** to move by **0.01 s**, regardless of the song's length.
 - Set **Start A** and **End B** at the cursor. Drag the horizontal markers on the roll or focus a marker and use the arrow keys to fine-tune it. Use **Loop A–B** to toggle repetition. The player remembers your latest markers and whether repetition was on for each song.
 - The metronome sits next to playback and speed. It follows the MIDI tempo and meter. An approximate value indicates a default, such as the nominal 120 BPM used for video conversions. Set **Manual BPM** in **Player settings** when you know the original beat. This menu also contains volume and lookahead.

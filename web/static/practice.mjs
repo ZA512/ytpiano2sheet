@@ -1,3 +1,4 @@
+import { PianoAudio } from "./practice-audio.mjs";
 import { PracticeTransport, bluetoothKeys, midiKey } from "./practice-engine.mjs?v=3";
 import { BluetoothMidiInput, SystemMidiInput } from "./practice-midi.mjs";
 import { PianoView, noteName } from "./practice-piano.mjs?v=4";
@@ -49,99 +50,6 @@ document.addEventListener("keydown", event => {
     menu.querySelector("summary").focus();
   }
 });
-
-class PianoAudio {
-  constructor() {
-    this.voices = new Map();
-    this.songVoices = new Set();
-    this.volume = .8;
-  }
-
-  enable() {
-    const Audio = window.AudioContext || window.webkitAudioContext;
-    if (!Audio) return;
-    this.context ??= new Audio();
-    if (!this.output) {
-      this.output = this.context.createDynamicsCompressor();
-      this.master = this.context.createGain();
-      this.master.gain.value = this.volume;
-      this.output.connect(this.master).connect(this.context.destination);
-    }
-    if (this.context.state === "suspended") this.context.resume().catch(() => {});
-  }
-
-  setVolume(volume) {
-    this.volume = volume;
-    if (this.master) this.master.gain.setTargetAtTime(volume, this.context.currentTime, .02);
-  }
-
-  async loadClick(url) {
-    if (!this.context) throw new Error();
-    if (!this.sample) {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error();
-      this.sample = await this.context.decodeAudioData(await response.arrayBuffer());
-    }
-  }
-
-  click(accent) {
-    if (!this.sample || this.context.state !== "running") return;
-    const source = this.context.createBufferSource();
-    const gain = this.context.createGain();
-    source.buffer = this.sample;
-    gain.gain.value = accent ? .62 : .34;
-    source.connect(gain).connect(this.output);
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
-    source.start();
-  }
-
-  sound(pitch, velocity, duration, key = null) {
-    if (this.context?.state !== "running") return;
-    if (key !== null) this.silence(key);
-    const ctx = this.context;
-    const now = ctx.currentTime;
-    const oscillator = ctx.createOscillator();
-    const gain = ctx.createGain();
-    oscillator.type = "triangle";
-    oscillator.frequency.value = 440 * 2 ** ((pitch - 69) / 12);
-    const volume = 0.1 * (velocity / 127) ** 1.4;
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(Math.max(volume, 0.001), now + 0.007);
-    gain.gain.setTargetAtTime(0.0001, now + 0.007, 0.45);
-    oscillator.connect(gain).connect(this.output);
-    oscillator.start();
-    const voice = { oscillator, gain };
-    oscillator.onended = () => {
-      oscillator.disconnect();
-      gain.disconnect();
-      this.songVoices.delete(voice);
-      if (this.voices.get(key) === voice) this.voices.delete(key);
-    };
-    if (key === null) {
-      this.songVoices.add(voice);
-      this.releaseVoice(voice, now + duration);
-    } else {
-      this.voices.set(key, voice);
-      oscillator.stop(now + 12);
-    }
-  }
-
-  releaseVoice({ oscillator, gain }, at = this.context.currentTime) {
-    gain.gain.setTargetAtTime(0.0001, at, 0.026);
-    oscillator.stop(at + 0.13);
-  }
-
-  silence(key) {
-    const voice = this.voices.get(key);
-    if (voice) this.releaseVoice(voice);
-    this.voices.delete(key);
-  }
-
-  stopSong() {
-    for (const voice of this.songVoices) this.releaseVoice(voice);
-    this.songVoices.clear();
-  }
-}
 
 function timestamp(time, precise = false) {
   const seconds = Math.floor(time);
@@ -310,7 +218,23 @@ function connectKeyboard(audio, noteInput, releaseInput) {
 function setup(notes, timing, savedLoop) {
   const transport = new PracticeTransport(notes);
   const piano = new PianoView(select("piano"), notes);
-  const audio = new PianoAudio();
+  const instrumentStatus = select("instrument-status");
+  const audio = new PianoAudio(state => {
+    instrumentStatus.textContent = state === "loading" ? t("Chargement du Grand Piano…") :
+      state === "fallback" ? t("Grand Piano indisponible. Le synthétiseur est utilisé.") : "";
+    instrumentStatus.hidden = !state;
+  });
+  const instrument = select("instrument");
+  const instrumentKey = `piano-studio:instrument:${root.dataset.account}`;
+  try {
+    if (localStorage.getItem(instrumentKey) === "synth") instrument.value = "synth";
+  } catch { /* The preference is optional. */ }
+  audio.setInstrument(instrument.value);
+  instrument.addEventListener("change", () => {
+    audio.setInstrument(instrument.value);
+    try { localStorage.setItem(instrumentKey, instrument.value); }
+    catch { /* The instrument still changes for this page. */ }
+  });
   const inputs = new Map();
   const play = select("play");
   const position = select("position");
@@ -409,13 +333,19 @@ function setup(notes, timing, savedLoop) {
 
   connectKeyboard(audio, noteInput, releaseInput);
 
-  play.addEventListener("click", () => {
-    audio.enable();
+  play.addEventListener("click", async () => {
+    const resumed = audio.enable();
     if (transport.playing) {
       transport.playing = false;
       audio.stopSong();
     } else {
-      transport.play();
+      play.disabled = true;
+      try {
+        await Promise.all([resumed, audio.prepareInstrument()]);
+        if (!document.hidden) transport.play();
+      } finally {
+        play.disabled = false;
+      }
     }
   });
 

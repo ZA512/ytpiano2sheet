@@ -242,6 +242,9 @@ ENGLISH = {
 
 # Browser-side actions and messages.
 ENGLISH_BROWSER = {
+    'Chargement du Grand Piano…': 'Loading Grand Piano…',
+    'Grand Piano indisponible. Le synthétiseur est utilisé.': 'Grand Piano unavailable. Using the synthesizer.',
+    'Synthétiseur': 'Synthesizer',
     'Version MIDI {revision}': 'MIDI version {revision}',
     'Tempo à la vitesse de lecture': 'Tempo at playback speed',
     'Tempo par défaut': 'Default tempo',

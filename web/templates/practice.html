@@ -42,6 +42,7 @@
       </div>
     </details>
     <p class="hint studio-warning" data-click-status role="status" hidden></p>
+    <p class="hint" data-instrument-status role="status" hidden></p>
   </header>
   <div class="studio-workspace">
     <aside class="studio-catalog" id="practice-catalog" data-catalog-panel aria-label="{{ t('Morceaux MIDI') }}">
@@ -104,6 +105,12 @@
         <details class="studio-menu settings-menu">
           <summary class="secondary">{{ t('Réglages du lecteur') }}</summary>
           <div class="studio-menu-body">
+            <label>{{ t('Instrument') }}
+              <select data-instrument>
+                <option value="grand">Grand Piano</option>
+                <option value="synth">{{ t('Synthétiseur') }}</option>
+              </select>
+            </label>
             <label>{{ t('Volume') }} <input data-volume type="range" min="0" max="100" value="80"></label>
             <label>{{ t('Défilement') }}
               <select data-ahead>
@@ -119,5 +126,5 @@
     </div>
   </div>
 </section>
-<script type="module" src="{{ url_for('static', filename='practice.mjs', v=8) }}"></script>
+<script type="module" src="{{ url_for('static', filename='practice.mjs', v=9) }}"></script>
 {% endblock %}

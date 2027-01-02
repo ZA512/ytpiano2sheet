@@ -3,12 +3,55 @@ import test from "node:test";
 import { PracticeTransport, bluetoothKeys, midiKey } from "./static/practice-engine.mjs";
 import { PianoView } from "./static/practice-piano.mjs";
 import { PracticeClock, nudgeTime } from "./static/practice-clock.mjs";
+import { PianoAudio } from "./static/practice-audio.mjs";
 import { BluetoothMidiInput, selectMidiInput, SystemMidiInput } from "./static/practice-midi.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
 function note(start, pitch, hand = "right", end = start + 0.3) {
   return { start, end, pitch, hand, velocity: 80 };
 }
+
+test("the grand piano loads once and uses a pitched sample with a release", async t => {
+  const statuses = [];
+  const audio = new PianoAudio(state => statuses.push(state));
+  const fetched = t.mock.method(globalThis, "fetch", async url => ({
+    ok: true, arrayBuffer: async () => ({ filename: url.pathname.split("/").at(-1) }),
+  }));
+  const source = {
+    playbackRate: {}, connect: () => ({ connect() {} }), start: t.mock.fn(), stop: t.mock.fn(),
+  };
+  const gain = {
+    gain: { setValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() {} },
+  };
+  audio.context = {
+    state: "running", currentTime: 10, decodeAudioData: async buffer => buffer,
+    createBufferSource: () => source, createGain: () => gain,
+  };
+  assert.equal(audio.instrument, "grand");
+  await Promise.all([audio.prepareInstrument(), audio.prepareInstrument()]);
+  assert.equal(fetched.mock.callCount(), 16);
+  assert.deepEqual(statuses, ["loading", ""]);
+  audio.sound(70, 90, .25);
+  assert.equal(source.buffer.filename, "A4.mp3");
+  assert.equal(source.playbackRate.value, 2 ** (1 / 12));
+  assert.equal(source.start.mock.callCount(), 1);
+  assert.equal(source.stop.mock.calls[0].arguments[0], 10.525);
+  audio.stopSong();
+  assert.equal(source.stop.mock.calls[1].arguments[0], 10.275);
+});
+
+test("missing piano samples leave the synthesizer available", async t => {
+  const statuses = [];
+  const audio = new PianoAudio(state => statuses.push(state));
+  audio.context = { state: "running" };
+  t.mock.method(globalThis, "fetch", async () => ({ ok: false }));
+  await audio.prepareInstrument();
+  assert.deepEqual(statuses, ["loading", "fallback"]);
+  assert.equal(audio.pianoBuffers, undefined);
+  audio.setInstrument("synth");
+  assert.equal(audio.instrument, "synth");
+  assert.equal(statuses.at(-1), "");
+});
 
 function midiPort(id, name) {
   return Object.assign(new EventTarget(), {
