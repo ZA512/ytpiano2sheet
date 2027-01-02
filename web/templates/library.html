@@ -137,7 +137,9 @@
                     {% if song.kind == 'youtube' %}
                       <form method="post" action="{{ url_for('regenerate_song', job_id=song.id) }}">
                         <input type="hidden" name="csrf" value="{{ csrf }}">
-                        <button class="secondary" type="submit">{{ t('Refaire le MIDI') }}</button>
+                        <button class="secondary" type="submit" title="{{ t('Télécharger à nouveau la vidéo YouTube') }}">
+                          {{ t('Refaire le MIDI') }}
+                        </button>
                       </form>
                       <details class="song-source">
                         <summary class="secondary">{{ t('Refaire avec un fichier vidéo') }}</summary>

@@ -278,7 +278,7 @@ def create_app(root=None, credentials=None):
             db.execute('BEGIN IMMEDIATE')
             for source in sources:
                 matches = db.execute("""
-                    SELECT id, state, midi_path, title, video_path FROM jobs
+                    SELECT id, state, midi_path FROM jobs
                     WHERE kind='youtube' AND source=?
                     AND (state IN ('queued', 'downloading', 'converting', 'publishing')
                          OR (state='ready' AND replaces IS NULL))
@@ -296,14 +296,12 @@ def create_app(root=None, credentials=None):
                 else:
                     replacement = requested or available or (ready[0] if ready else None)
                     target = replacement['id'] if replacement is not None else None
-                    source_video = video_path or (replacement['video_path'] if replacement is not None else None)
-                    job_title = title or (replacement['title'] if source_video and replacement is not None
-                                          else f'Vidéo YouTube · {source}')
                     db.execute("""
                         INSERT INTO jobs(id, owner, kind, source, title, keys, colors, lowest, anchor, keyboard_band,
-                                         replaces, video_path)
-                        VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (uuid4().hex, session['user'], source, job_title, *settings, target, source_video))
+                                         replaces, video_path, refresh_video)
+                        VALUES (?, ?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (uuid4().hex, session['user'], source, title or f'Vidéo YouTube · {source}',
+                          *settings, target, video_path, redo and video_path is None))
                     added += 1
         return added, existing, pending
 

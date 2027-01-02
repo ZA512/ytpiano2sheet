@@ -21,7 +21,8 @@ LOWEST = {52: 21, 45: 28, 36: 36, 29: 36, 22: 48, 15: 48}
 KEYBOARDS = {'88': ('A0', 'C8'), '76': ('E1', 'G7'), '73': ('E1', 'E7'), '61': ('C2', 'C7'),
              '49': ('C2', 'C6'), '37': ('C3', 'C6'), '32': ('F3', 'C6'), '25': ('C3', 'C5')}
 FORMATS = ('mid', 'musicxml', 'pdf', 'mscz', 'wav', 'm4a', 'review')
-VIDEO_FORMAT = 'bv*[height<=1080][vcodec^=avc1]/bv*[height<=1080][ext=mp4]/bv*[height<=1080]/b'
+VIDEO_FORMAT = 'bv*+ba/bv*'
+VIDEO_SORT = ('res', 'fps', 'hdr:12', 'vcodec:h264')
 HAND_NAMES = {'left': 'Left hand', 'right': 'Right hand'}
 CACHE = os.environ.get('YTPIANO2SHEET_CACHE') or os.path.join(os.path.expanduser('~'), '.cache', 'ytpiano2sheet')
 SF2_URL = 'https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2'
@@ -44,11 +45,14 @@ def fetch(src, out):
     if os.path.exists(src):
         return src, os.path.splitext(os.path.basename(src))[0]
     import yt_dlp
-    opts = {'format': VIDEO_FORMAT,
+    opts = {'format': VIDEO_FORMAT if shutil.which('ffmpeg') else 'bv*',
+            'format_sort': VIDEO_SORT, 'format_sort_force': True, 'merge_output_format': 'mkv',
+            'skip_unavailable_fragments': False,
             'outtmpl': os.path.join(out, '%(title)s.%(ext)s'), 'quiet': True, 'no_warnings': True, 'noprogress': True, 'restrictfilenames': False}
     with yt_dlp.YoutubeDL(opts) as y:
         info = y.extract_info(src)
-        return y.prepare_filename(info), info['title']
+        download = next(iter(info.get('requested_downloads') or ()), {})
+        return download.get('filepath') or y.prepare_filename(info), info['title']
 
 
 def value(img):
@@ -57,13 +61,20 @@ def value(img):
 
 def sample_frames(cap, n=60, *, progress=None):
     """n frames spread over the video (value channel). Their median is the video with everything that moves (bars, hands, presses, particles) removed."""
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); frames = []
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    frames = None
+    count = 0
     for i in range(n):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (i + 0.5) / n)); ok, f = cap.read()
-        if ok: frames.append(value(f))
+        if ok:
+            if frames is None:
+                # Allocate once to avoid copying the full batch of native-size frames.
+                frames = np.empty((n, *f.shape[:2]), dtype=np.uint8)
+            frames[count] = value(f)
+            count += 1
         if progress and ((i + 1) % 5 == 0 or i + 1 == n):
             progress('sample', i + 1, n)
-    return np.array(frames)
+    return frames[:count] if frames is not None else np.empty(0, dtype=np.uint8)
 
 
 def runs(mask):
@@ -954,7 +965,7 @@ def main():
         if not len(samples) or fps <= 0:
             cap.release()
             sys.exit('could not read video frames')
-        still = np.median(samples, 0).astype(np.uint8)
+        still = np.median(samples, 0, overwrite_input=True).astype(np.uint8)
         del samples
         if with_diagnostic:
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) // 2)

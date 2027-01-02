@@ -15,8 +15,9 @@ import sys
 import tempfile
 import threading
 import time
+from uuid import uuid4
 
-from ytpiano2sheet import VIDEO_FORMAT
+from ytpiano2sheet import VIDEO_FORMAT, VIDEO_SORT
 from web.backup import backup_library
 from web.job_progress import parse_progress
 from web.song_metadata import backfill_song_metadata, write_song_metadata
@@ -142,18 +143,23 @@ def youtube_failure(output, code):
     return ConversionError(message), detail
 
 
-def acquire(root, video_id, *, progress=None):
+def acquire(root, video_id, *, refresh=False, progress=None):
     if not VIDEO_ID.fullmatch(video_id):
         raise ConversionError('Identifiant YouTube invalide.')
     folder = root / 'cache' / video_id
     marker = folder / 'complete.json'
+    previous_video = None
     if marker.is_file():
         try:
             entry = json.loads(marker.read_text())
             filename = entry['file']
             cached = folder / filename
-            if re.fullmatch(r'video\.[a-z0-9]+', filename) and cached.suffix in VIDEO_EXTENSIONS and cached.is_file() and cached.stat().st_size:
-                return cached, entry['title'], 'youtube_cache'
+            if (re.fullmatch(r'video(?:-[a-f0-9]{32})?\.[a-z0-9]+', filename)
+                    and cached.suffix in VIDEO_EXTENSIONS and cached.is_file() and cached.stat().st_size):
+                title = entry['title']
+                if not refresh:
+                    return cached, title, 'youtube_cache'
+                previous_video = cached
         except (ValueError, KeyError, TypeError):
             pass
 
@@ -165,8 +171,11 @@ def acquire(root, video_id, *, progress=None):
             '--progress', '--newline', '--progress-delta', '1',
             '--progress-template', 'download:progress|download|%(progress.downloaded_bytes)s|%(progress.total_bytes)s',
             '--socket-timeout', '20', '--retries', '0', '--extractor-retries', '0', '--fragment-retries', '0',
+            '--abort-on-unavailable-fragments',
             '--max-filesize', '512M', '--no-write-playlist-metafiles', '--write-info-json',
-            '--format', VIDEO_FORMAT, '--output', str(temp / 'video.%(ext)s'), '--', url,
+            '--format', f'({VIDEO_FORMAT})[filesize<=?512M][filesize_approx<=?512M]',
+            '--format-sort', ','.join(VIDEO_SORT), '--format-sort-force', '--merge-output-format', 'mkv',
+            '--output', str(temp / 'video.%(ext)s'), '--', url,
         ], timeout=600, progress=progress)
         media = [path for path in temp.iterdir() if path.stem == 'video'
                  and path.suffix in VIDEO_EXTENSIONS and path.is_file() and path.stat().st_size]
@@ -177,11 +186,20 @@ def acquire(root, video_id, *, progress=None):
         info = json.loads((temp / 'video.info.json').read_text(encoding='utf-8'))
         title = safe_title(info.get('title') or video_id)
         folder.mkdir(exist_ok=True)
-        video = folder / media[0].name
-        media[0].replace(video)
+        video = folder / f'video-{uuid4().hex}{media[0].suffix}'
         entry = temp / 'complete.json'
         entry.write_text(json.dumps({'title': title, 'file': video.name}), encoding='utf-8')
-        entry.replace(marker)
+        media[0].replace(video)
+        try:
+            entry.replace(marker)
+        except OSError:
+            video.unlink(missing_ok=True)
+            raise
+        if previous_video is not None:
+            try:
+                previous_video.unlink(missing_ok=True)
+            except OSError as err:
+                print(f'Cache YouTube {video_id}: ancienne vidéo conservée ({err})', file=sys.stderr, flush=True)
         return video, title, 'youtube_download'
 
 
@@ -232,7 +250,8 @@ def convert(root, job):
         video = root / 'uploads' / job['video_path']
         origin = 'upload'
     elif job['kind'] == 'youtube':
-        video, title, origin = acquire(root, job['source'], progress=record_progress(root, job_id, 'downloading'))
+        video, title, origin = acquire(root, job['source'], refresh=bool(job['refresh_video']),
+                                      progress=record_progress(root, job_id, 'downloading'))
     else:
         temporary_upload = root / 'uploads' / job_id / job['source']
         video = temporary_upload

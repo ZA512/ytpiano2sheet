@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from yt_dlp import YoutubeDL, parse_options
 
 import cv2
 from dotenv import dotenv_values
@@ -27,7 +28,7 @@ from web.manage import add_user, rebuild_library
 from web.song_metadata import backfill_song_metadata, song_metadata_path
 from web.source import youtube_id
 from web.storage import SCHEMA, database, initialize
-from web.worker import acquire, process_one, youtube_failure
+from web.worker import ConversionError, acquire, process_one, youtube_failure
 from ytpiano2sheet import fold
 
 
@@ -300,8 +301,9 @@ class FamilyAppTest(unittest.TestCase):
         def download(command, timeout, *, progress):
             self.assertEqual(command[-1], f'https://www.youtube.com/watch?v={video_id}')
             self.assertIn('--no-playlist', command)
+            self.assertIn('--abort-on-unavailable-fragments', command)
             dest = Path(command[command.index('--output') + 1]).parent
-            (dest / 'video.mp4').write_bytes(b'test video')
+            (dest / 'video.mkv').write_bytes(b'test video')
             (dest / 'video.info.json').write_text('{"title":"Titre original"}')
             return 0, ''
 
@@ -311,6 +313,34 @@ class FamilyAppTest(unittest.TestCase):
             self.assertEqual(origin, 'youtube_download')
             self.assertEqual(acquire(self.root, video_id), (video, title, 'youtube_cache'))
             self.assertEqual(run.call_count, 1)
+            fresh, _, fresh_origin = acquire(self.root, video_id, refresh=True)
+            self.assertEqual(fresh_origin, 'youtube_download')
+            self.assertNotEqual(fresh, video)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(acquire(self.root, video_id), (fresh, title, 'youtube_cache'))
+            options = parse_options([*run.call_args.args[0][3:-2], '--skip-download', '--quiet']).ydl_opts
+        with patch('web.worker.run_command', return_value=(1, 'ERROR: unavailable fragment')), redirect_stderr(StringIO()):
+            with self.assertRaises(ConversionError):
+                acquire(self.root, video_id, refresh=True)
+        self.assertEqual(acquire(self.root, video_id), (fresh, title, 'youtube_cache'))
+
+        formats = [
+            {'format_id': '1080p-avc', 'width': 1920, 'height': 1080, 'fps': 60,
+             'vcodec': 'avc1', 'acodec': 'mp4a', 'ext': 'mp4', 'quality': 9},
+            {'format_id': '2160p-vp9', 'width': 3840, 'height': 2160, 'fps': 30,
+             'vcodec': 'vp9', 'acodec': 'none', 'ext': 'webm', 'quality': 1},
+            {'format_id': 'oversize', 'width': 7680, 'height': 4320, 'fps': 30, 'filesize': 2**30,
+             'vcodec': 'av01', 'acodec': 'none', 'ext': 'mp4'},
+            {'format_id': 'audio', 'vcodec': 'none', 'acodec': 'opus', 'ext': 'webm'},
+        ]
+        for index, variant in enumerate(formats):
+            variant['url'] = f'https://example.invalid/{index}'
+        with YoutubeDL(options) as downloader:
+            selected = downloader.process_ie_result({
+                'id': video_id, 'title': 'Synthetic format inventory', 'extractor': 'offline', 'formats': formats,
+            }, download=False)
+        self.assertEqual(selected['format_id'], '2160p-vp9+audio')
+        self.assertEqual(selected['ext'], 'mkv')
         with database(self.root) as db:
             queued = db.execute("SELECT kind, source, state FROM jobs").fetchone()
         self.assertEqual(tuple(queued), ('youtube', video_id, 'queued'))
@@ -502,9 +532,9 @@ class FamilyAppTest(unittest.TestCase):
         self.assertIn('Vidéo ajoutée à la file de conversion.', bob.get('/convert').text)
         with database(self.root) as db:
             versions = [tuple(row) for row in db.execute(
-                "SELECT owner, state, keys, replaces FROM jobs WHERE source='abcdefghijk' ORDER BY rowid"
+                "SELECT owner, state, keys, replaces, refresh_video FROM jobs WHERE source='abcdefghijk' ORDER BY rowid"
             )]
-        self.assertEqual(versions, [('alice', 'ready', '61', None), ('bob', 'queued', '49', 'existing')])
+        self.assertEqual(versions, [('alice', 'ready', '61', None, 0), ('bob', 'queued', '49', 'existing', 1)])
         self.assertTrue((self.root / 'midi' / 'existing.mid').is_file())
 
     def test_library_can_regenerate_youtube_with_the_previous_settings(self):
@@ -621,7 +651,7 @@ class FamilyAppTest(unittest.TestCase):
         self.assertIn(f'Version MIDI {revision}', library)
         self.assertIn('aucune bande-son exploitable', library)
 
-    def test_regeneration_can_replace_and_reuse_a_local_source(self):
+    def test_regeneration_can_use_a_local_source_and_then_redownload(self):
         alice = self.sign_in('alice')
         with database(self.root) as db:
             db.execute("""
@@ -651,11 +681,8 @@ class FamilyAppTest(unittest.TestCase):
         with patch('web.worker.acquire') as youtube, patch('web.worker.has_audio', return_value=True), \
                 patch('web.worker.run_command', side_effect=regenerate):
             self.assertTrue(process_one(self.root))
-            self.assertEqual(self.post(alice, endpoint).status_code, 303)
-            self.assertTrue(process_one(self.root))
             youtube.assert_not_called()
-        self.assertEqual(len(sources), 2)
-        self.assertEqual(sources[0], sources[1])
+        self.assertEqual(len(sources), 1)
         self.assertTrue(sources[0].is_file())
         with database(self.root) as db:
             song = db.execute("SELECT kind, source, title, video_path FROM jobs WHERE id='song'").fetchone()
@@ -664,6 +691,15 @@ class FamilyAppTest(unittest.TestCase):
         self.assertIn('Vidéo envoyée ·', alice.get('/').text)
         self.assertIn('1280 × 720 · 30 images/s', alice.get('/').text)
         self.assertIn('Avec son', alice.get('/').text)
+        self.assertEqual(self.post(alice, endpoint).status_code, 303)
+        with database(self.root) as db:
+            queued = db.execute("SELECT video_path, refresh_video FROM jobs WHERE state='queued'").fetchone()
+            self.assertEqual(tuple(queued), (None, 1))
+            db.execute('DELETE FROM youtube_schedule')
+        with patch('web.worker.acquire', side_effect=ConversionError('Test failed redownload')) as youtube:
+            self.assertTrue(process_one(self.root))
+            self.assertTrue(youtube.call_args.kwargs['refresh'])
+        self.assertIn('Vidéo envoyée ·', alice.get('/').text)
 
     def test_delete_removes_only_the_selected_duplicate_for_everyone(self):
         alice = self.sign_in('alice')
@@ -898,6 +934,7 @@ class FamilyAppTest(unittest.TestCase):
                              .replace('    youtube_retries INTEGER NOT NULL DEFAULT 0,\n', '')
                              .replace('    midi_path TEXT,\n', '')
                              .replace('    video_path TEXT,\n', '')
+                             .replace('    refresh_video INTEGER NOT NULL DEFAULT 0,\n', '')
                              .replace('    replaces TEXT REFERENCES jobs(id),\n', '')
                              .replace('    expires_at INTEGER NOT NULL,\n    fetched INTEGER NOT NULL DEFAULT 0',
                                       '    expires_at INTEGER NOT NULL')
@@ -916,6 +953,7 @@ class FamilyAppTest(unittest.TestCase):
             """).fetchone()
             self.assertIn('fetched', {column['name'] for column in db.execute('PRAGMA table_info(midiano_links)')})
             self.assertEqual(db.execute("SELECT replaces FROM jobs WHERE id='redo'").fetchone()[0], 'song')
+            self.assertEqual(db.execute("SELECT refresh_video FROM jobs WHERE id='redo'").fetchone()[0], 0)
         self.assertEqual(tuple(song), ('Ancien MIDI', 'ready', None, None, '', 0, None, None))
 
     def test_youtube_failure_categories(self):

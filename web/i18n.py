@@ -134,6 +134,7 @@ ENGLISH = {
     'Liens YouTube': 'YouTube links',
     'Refaire les MIDI déjà présents': 'Regenerate existing MIDI files',
     'Refaire le MIDI': 'Regenerate MIDI',
+    'Télécharger à nouveau la vidéo YouTube': 'Download the YouTube video again',
     'Refaire avec un fichier vidéo': 'Regenerate from a video file',
     'Utiliser cette vidéo': 'Use this video',
     'Choisis un fichier vidéo.': 'Choose a video file.',
