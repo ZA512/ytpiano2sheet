@@ -108,6 +108,9 @@
                   {% endif %}
                   {% if report.audio_state == 'checked' %}
                     <p class="hint">{{ t('Coupures recollées avec le son · {count}', count=report.audio_merged) }}</p>
+                    {% if report.audio_recovered %}
+                      <p class="hint">{{ t('Attaques retrouvées avec le son · {count}', count=report.audio_recovered) }}</p>
+                    {% endif %}
                   {% elif report.audio_state == 'no_audio' %}
                     <p class="hint">{{ t('Contrôle audio indisponible · aucune bande-son exploitable') }}</p>
                   {% elif report.audio_state in ['not_enough_anchors', 'unaligned'] %}

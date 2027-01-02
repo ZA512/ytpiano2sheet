@@ -118,10 +118,40 @@ def steady_at(energy, time):
             and around.min() >= .65 * before and around.max() <= 1.18 * before)
 
 
-def verify_attacks(notes, path, fps, origin, *, color_change=None, progress=None):
-    """Merge a disputed seam only inside a phrase with independently heard attacks."""
+def recover_attacks(notes, weak_seams, attacks, fps, origin, delay, tolerance):
+    """Split a held bar only where a weak visual seam and an audio attack agree."""
+    recovered = []
+    minimum = max(2, round(.06 * fps))
+    for start, end, pitch in notes:
+        current = start
+        if pitch in weak_seams and pitch in attacks:
+            clock = (start + origin) / fps + delay
+            error = float(nearest_offset(attacks[pitch], np.array(clock)))
+            if abs(error) <= tolerance:
+                previous_attack = clock + error
+                for off, on in weak_seams[pitch]:
+                    if end - on < minimum:
+                        break
+                    if off - current < minimum:
+                        continue
+                    clock = (on + origin) / fps + delay
+                    error = float(nearest_offset(attacks[pitch], np.array(clock)))
+                    if abs(error) > tolerance or clock + error - previous_attack < .05:
+                        continue
+                    shift = round(error * fps)
+                    if off + shift - current >= minimum and end - on - shift >= minimum:
+                        recovered.append((current, off + shift, pitch))
+                        current = on + shift
+                        previous_attack = clock + error
+        recovered.append((current, end, pitch))
+    return sorted(recovered)
+
+
+def verify_attacks(notes, path, fps, origin, *, color_change=None, progress=None, weak_seams=None):
+    """Compare disputed bar transitions against independently heard attacks."""
     lanes, groups = adjacent_groups(notes, fps)
-    if not groups:
+    weak_seams = {pitch: sorted(seams) for pitch, seams in (weak_seams or {}).items() if pitch in lanes}
+    if not groups and not weak_seams:
         return notes, {'audio_state': 'no_candidates'}
     def clock(frame):
         return (frame + origin) / fps
@@ -183,4 +213,6 @@ def verify_attacks(notes, path, fps, origin, *, color_change=None, progress=None
                 merged += 1
             else:
                 first = index
-    return sorted(note for note in result if note is not None), {'audio_state': 'checked', 'audio_merged': merged}
+    verified = [note for note in result if note is not None]
+    recovered = recover_attacks(verified, weak_seams, attacks, fps, origin, delay, tolerance)
+    return recovered, {'audio_state': 'checked', 'audio_merged': merged, 'audio_recovered': len(recovered) - len(verified)}

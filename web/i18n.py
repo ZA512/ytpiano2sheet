@@ -103,6 +103,7 @@ ENGLISH = {
     'Détails du morceau avec avertissement d’octave': 'Song details with octave warning',
     'Coupures recollées à l’image · {count}': 'False cuts joined using video · {count}',
     'Coupures recollées avec le son · {count}': 'False cuts joined using audio · {count}',
+    'Attaques retrouvées avec le son · {count}': 'Attacks recovered using audio · {count}',
     'Contrôle audio indisponible · aucune bande-son exploitable': 'Audio check unavailable · no usable soundtrack',
     'Contrôle audio ignoré · alignement insuffisant': 'Audio check skipped · insufficient alignment',
     'Contrôle audio non déclenché · aucun groupe de répétitions à vérifier': 'Audio check skipped · no group of repeated notes to check',

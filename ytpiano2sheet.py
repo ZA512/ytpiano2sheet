@@ -516,7 +516,7 @@ def reconnect_fragmented_bars(notes, lanes, fps, th, junk, evidence, offset):
     return repaired
 
 
-def split_repeated_bars(notes, lanes, fps, th, junk, evidence, offset):
+def split_repeated_bars(notes, lanes, fps, th, junk, evidence, offset, weak_seams=None):
     """Split a held candidate only when several source rows agree on a brief dark seam."""
     phases = evidence.phases
     minimum = max(2, round(0.035 * fps))
@@ -528,9 +528,14 @@ def split_repeated_bars(notes, lanes, fps, th, junk, evidence, offset):
             lane = evidence.lane(start + offset, end + offset, center, width)
             if lane is not None:
                 values, valid = lane
-                cuts = repeat_boundaries(values, valid, phases, th)
+                strong = repeat_boundaries(values, valid, phases, th)
+                cuts = [(left, right, True) for left, right in strong]
+                if weak_seams is not None:
+                    tentative = repeat_boundaries(values, valid, phases, th, tentative=True)
+                    cuts.extend((left, right, False) for left, right in tentative
+                                if not any(left < stop and begin < right for begin, stop in strong))
         last = start
-        for left, right in cuts:
+        for left, right, strong in sorted(cuts):
             off = start + round(left / phases - .5)
             on = start + round(right / phases - .5)
             if off - last < minimum or end - on < minimum:
@@ -539,13 +544,17 @@ def split_repeated_bars(notes, lanes, fps, th, junk, evidence, offset):
                 start + offset, end + offset, center, width, left, right, th,
             ):
                 continue
+            if not strong:
+                # A shallow or very brief dip needs independent audio evidence.
+                weak_seams.setdefault(pitch, []).append((off, on))
+                continue
             repaired.append((last, off, pitch))
             last = on
         repaired.append((last, end, pitch))
     return repaired
 
 
-def repeat_boundaries(values, valid, phases, threshold):
+def repeat_boundaries(values, valid, phases, threshold, *, tentative=False):
     """Find dark subframe intervals surrounded by the bright body of the same bar."""
     if not valid.any():
         return []
@@ -554,9 +563,10 @@ def repeat_boundaries(values, valid, phases, threshold):
         return []
     bright = valid & (values >= .65 * body)
     cuts = []
-    dark = min(.38 * body, max(20, .55 * threshold))
+    dark = min(.50 * body, max(20, .65 * threshold)) if tentative else min(.38 * body, max(20, .55 * threshold))
+    minimum_phases = 1 if tentative else 2
     for left, right in runs(valid & (values < dark)):
-        if right - left < 2 or right - left > 2 * phases:
+        if right - left < minimum_phases or right - left > 2 * phases:
             continue
         before = bright[max(0, left - 2 * phases):left]
         after = bright[right:right + 2 * phases]
@@ -566,7 +576,7 @@ def repeat_boundaries(values, valid, phases, threshold):
     return cuts
 
 
-def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress=None, report=None):
+def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress=None, report=None, weak_seams=None):
     """Notes (start frame, end frame, midi) from the roll. Each row's bright runs go to the key whose centre is nearest; a run too wide for one bar is split over the set of keys whose bars fit it best."""
     centers = np.array([x for _, x, _ in keys]); black = np.array([b for _, _, b in keys])
     ww = np.median(np.diff(centers[~black]))
@@ -647,7 +657,7 @@ def bars_to_notes(roll, keys, fps, th=None, *, evidence=None, offset=0, progress
             progress('verify')
         lanes = {pitch: (center, width[black]) for pitch, center, black in keys}
         joined = reconnect_fragmented_bars(notes, lanes, fps, th, junk, evidence, offset)
-        verified = split_repeated_bars(joined, lanes, fps, th, junk, evidence, offset)
+        verified = split_repeated_bars(joined, lanes, fps, th, junk, evidence, offset, weak_seams)
         recovered, merged = len(verified) - len(joined), len(notes) - len(joined)
         log(f'visual repeat check: {recovered} attacks recovered, {merged} false cuts removed')
         if report is not None:
@@ -991,7 +1001,9 @@ def main():
     if progress:
         progress('detect')
     report = {'audio_state': 'disabled'}
-    frames = bars_to_notes(roll, keys, fps, a.threshold, evidence=evidence, offset=cut, progress=progress, report=report)
+    weak_seams = None if a.no_audio_check else {}
+    frames = bars_to_notes(roll, keys, fps, a.threshold, evidence=evidence, offset=cut,
+                          progress=progress, report=report, weak_seams=weak_seams)
     del evidence
     if not frames: sys.exit('found the keyboard but no bars reaching it: no notes to write')
     if not a.no_audio_check:
@@ -1006,12 +1018,14 @@ def main():
                 first, second = hues
                 return first is not None and second is not None and hue_distance(first, second) > 24
 
-        frames, audio = verify_attacks(frames, path, fps, t0, color_change=color_change, progress=progress)
+        frames, audio = verify_attacks(frames, path, fps, t0, color_change=color_change,
+                                      progress=progress, weak_seams=weak_seams)
         report.update(audio)
         if audio['audio_state'] != 'no_candidates':
             status = {'not_enough_anchors': 'not enough clear notes to align sound and image',
                       'no_audio': 'no usable soundtrack', 'unaligned': 'sound and image did not align reliably'}
-            detail = status.get(audio['audio_state'], f"{audio.get('audio_merged', 0)} unsupported cuts removed")
+            detail = status.get(audio['audio_state'], f"{audio.get('audio_merged', 0)} unsupported cuts removed, "
+                                f"{audio.get('audio_recovered', 0)} attacks recovered")
             log(f'audio repeat check: {detail}')
     notes = [((s + t0) / fps, (e + t0) / fps, p) for s, e, p in frames]
     families = None

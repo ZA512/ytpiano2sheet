@@ -262,6 +262,11 @@ def check_fragmented_bar(tmp, style='two edges'):
 
 
 def check_audio_verification(tmp):
+    brightness = np.full(24, 200, dtype=np.uint8)
+    brightness[11] = 92
+    valid = np.ones(24, dtype=bool)
+    assert B.repeat_boundaries(brightness, valid, 4, 165) == []
+    assert B.repeat_boundaries(brightness, valid, 4, 165, tentative=True) == [(11, 12)]
     anchors = [(12, 18, 60), (24, 30, 67), (37, 43, 76), (51, 57, 65), (65, 71, 72), (77, 83, 75), (89, 95, 75)]
     fragments = [(108, 111, 75), (112, 115, 75), (116, 123, 75)]
     true_repeats = [(133, 135, 80), (136, 138, 80), (139, 142, 80)]
@@ -292,6 +297,12 @@ def check_audio_verification(tmp):
         sparse_reference = [note for note in pair if note != anchors[-1]]
         unchanged_pair, _ = verify_attacks(sparse_reference, 'unused.mp4', FPS, origin)
         assert unchanged_pair == sparse_reference, unchanged_pair
+        held = sorted((set(seen) - set(fragments)) | {(108, 123, 75)})
+        reattacked, report = verify_attacks(
+            held, 'unused.mp4', FPS, origin, weak_seams={75: [(112, 112), (116, 116)]},
+        )
+        expected_reattacked = sorted((set(expected) - {(108, 115, 75)}) | {(108, 116, 75)})
+        assert reattacked == expected_reattacked and report['audio_recovered'] == 1, (reattacked, report)
     with patch('audio_check.decode_audio', return_value=np.roll(signal, RATE)):
         unaligned, _ = verify_attacks(seen, 'unused.mp4', FPS, origin)
         assert unaligned == seen, unaligned
